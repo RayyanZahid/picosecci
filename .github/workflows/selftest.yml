@@ -7,7 +7,7 @@
 # On hosted runners the tool cache starts empty in every job, so each job below runs an action twice
 # to see the cold run and the warm run inside one job.
 #
-# actions/runtime is not tested here, because it needs a deploy key that this public workflow must
+# actions/runtime is not tested here, because it needs an access token that this public workflow must
 # never hold.
 name: selftest
 
