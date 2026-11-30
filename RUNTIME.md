@@ -17,7 +17,7 @@ You need four things before you start:
 1. The access token, stored as a repository secret named `PICOSEC_RELEASE_TOKEN`. It can only download runtime packages.
 2. A runtime version and its package's sha256, both given to you with the token. Keep them in a file in your repo named `picosec-runtime.pin`, as the version and the sha256 on one line separated by a space, so a version change is its own pull request.
 3. A Linux x64 runner. A self-hosted runner reuses the runtime's install between runs; a GitHub-hosted runner installs it on every run, which adds a minute or two.
-4. vitest 3 or later.
+4. vitest 3 or later, and a wrangler config in JSON or JSONC.
 
 ## Step 1: install the runtime in CI
 

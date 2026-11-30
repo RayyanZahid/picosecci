@@ -23,37 +23,49 @@ The runtime is proprietary and installed with `actions/runtime` and an access to
 
 ### How it runs your tests
 
-- [ ] Each test file gets a fresh runtime over fresh storage, built from your wrangler config.
-- [ ] All test files run in one process, so your Worker's modules load once per run.
-- [ ] `cloudflare:workers` and `cloudflare:test` are provided, including `env`, `runInDurableObject` and `runDurableObjectAlarm`.
+- [ ] Each test file gets a fresh runtime over fresh storage, built from your wrangler config. Storage is fresh per file, not per test.
+- [ ] All test files run in one process, one file at a time, so your Worker's modules load once per run.
+- [ ] `cloudflare:workers` and `cloudflare:test` are provided. `cloudflare:test` exports `env`, `SELF` (fetch and scheduled), `runInDurableObject`, `runDurableObjectAlarm`, `createExecutionContext`, `waitOnExecutionContext` and `createScheduledController`.
 - [ ] It installs once per self-hosted runner and once per version, and checks its own files on every use.
 
 ### Workers features it supports
 
-- [ ] Durable Objects with the storage KV API and the SQL API
-- [ ] Durable Object alarms, kept across a restart
-- [ ] `blockConcurrencyWhile`, storage transactions and Durable Object RPC
+- [ ] Variables from your wrangler config, with the preset's `vars` on top
+- [ ] Durable Objects of your Worker, with the storage KV API and the SQL API
+- [ ] Durable Object alarms, `blockConcurrencyWhile`, storage transactions and Durable Object RPC
 - [ ] WebSockets: `WebSocketPair`, the 101 response, `accept()`, and hibernation with tags, attachments and the auto-response
 - [ ] D1 databases, including `batch()` and `exec()`
-- [ ] Service bindings, named entrypoints and `WorkerEntrypoint` RPC
-- [ ] The rate limit binding (`ratelimits`), counting exactly per key
-- [ ] Static assets with Cloudflare's asset rules, including `run_worker_first`
-- [ ] Cron triggers calling `scheduled()`
-- [ ] `cf-connecting-ip` set by the runtime, so a test client can't choose it
+- [ ] The rate limit binding (`ratelimits`)
+- [ ] The static assets binding
+- [ ] Any binding you supply yourself through the preset's `bindings` option
 
-### Workers features it doesn't support yet
+### Workers features that need a stand-in
 
-- [ ] R2 buckets
-- [ ] Queues
-- [ ] KV namespaces
+The runtime doesn't build these. Supply each one through the preset's `bindings` option (see [RUNTIME.md](RUNTIME.md)), or keep those tests on workerd. Setup stops with a message naming any of these that has no stand-in.
+
+- [ ] KV namespaces, R2 buckets and Queues
+- [ ] Service bindings, and Durable Objects that belong to another Worker
+- [ ] Workflows, Workers AI, Vectorize, Hyperdrive and Analytics Engine
+- [ ] Browser Rendering, Email, mTLS certificates, dispatch namespaces, Pipelines, the Secrets Store, Images and version metadata
+
+### What else is missing
+
 - [ ] The Cache API
-
-For these, supply your own stand-in through the preset's `bindings` option (see [RUNTIME.md](RUNTIME.md)), or keep those tests on workerd.
+- [ ] The `fetchMock` helper, `listDurableObjectIds`, `applyD1Migrations`, `readD1Migrations` and the Workflows test helpers
+- [ ] wrangler config in TOML. Use JSON or JSONC.
+- [ ] Named environments in the wrangler config
+- [ ] Compatibility flags, which are ignored
+- [ ] Cron triggers firing on their own. Call `SELF.scheduled()` from a test instead.
 
 ### Where it behaves differently from workerd
 
+- [ ] Durable Object RPC passes structured clones only, and errors cross with their type and message only.
+- [ ] Durable Object ids have a different format from Cloudflare's.
+- [ ] A SQL cursor reads all its rows when the query runs.
+- [ ] Durable Object point-in-time recovery is refused.
 - [ ] Reads on one D1 database can run side by side. A read and a later write can settle in either order, and a TEMP table made by a write isn't visible to reads.
-- [ ] D1's `rows_read` and `rows_written` are estimates.
+- [ ] D1's `rows_read` and `rows_written` are estimates, D1 queries have no time limit, and `dump()` is refused.
+- [ ] Rate limits count exactly, in fixed windows.
 - [ ] There's no wall-time limit and no subrequest limit.
 
 ## Requirements
