@@ -34,7 +34,7 @@ The recipes are composite GitHub Actions and plain scripts, with their source in
 | [`actions/verified-build-cache`](actions/verified-build-cache) | Builds an artifact once per cache key, records its sha256, and fails the job if the cached file ever changes. |
 | [`actions/memguard`](actions/memguard) | Runs one command, records its peak memory in the job summary, and stops only that command when it passes a limit. |
 | [`actions/tsc-incremental`](actions/tsc-incremental) | Runs `tsc --noEmit --incremental` with its build-info files kept on the runner between runs. |
-| [`actions/runtime`](actions/runtime) | Installs the PicosecCI runtime for a job. Needs an access key. |
+| [`actions/runtime`](actions/runtime) | Installs the PicosecCI runtime for a job. Needs an access token. |
 | [`scripts/stall-check`](scripts/stall-check) | Reads the GitHub API every minute and logs when a job waits on a self-hosted runner that sits idle. |
 | [`scripts/ab.sh`](scripts/ab.sh) | Runs two versions back to back on one machine and reports the median change, or says the noise is too large to tell. |
 | [`examples/`](examples) | Complete workflows: a cached native build, parallel jobs behind one gate check, and vitest running every file in one process. |
@@ -110,7 +110,7 @@ The server test suite started a fresh copy of workerd, Cloudflare's runtime, for
 
 ## Get access to the runtime
 
-The PicosecCI runtime is proprietary and available by request. Open an issue in this repository titled "Runtime access" with your organisation's name and what your Workers tests use. Once approved, you receive a read-only access key and a version to pin. [RUNTIME.md](RUNTIME.md) walks through the setup.
+The PicosecCI runtime is proprietary and available by request. Open an issue in this repository titled "Runtime access" with your organisation's name and what your Workers tests use. Once approved, you receive a read-only access token, a version and its sha256 to pin. [RUNTIME.md](RUNTIME.md) walks through the setup.
 
 ## Run the recipes yourself
 
@@ -128,7 +128,7 @@ The workflow in `.github/workflows/selftest.yml` runs every open recipe against 
 
 ## Use it safely
 
-Most of these recipes pay off on self-hosted runners, because that is where a tool cache survives between runs. Don't run a public repo's workflows on self-hosted runners, because a pull request from a fork can run its own code there. This repo's own CI uses GitHub-hosted runners for that reason. Keep the runtime access key in a repository secret, and never expose it to workflows that run for pull requests from forks.
+Most of these recipes pay off on self-hosted runners, because that is where a tool cache survives between runs. Don't run a public repo's workflows on self-hosted runners, because a pull request from a fork can run its own code there. This repo's own CI uses GitHub-hosted runners for that reason. Keep the runtime access token in a repository secret, and never expose it to workflows that run for pull requests from forks.
 
 ## License
 

@@ -1,19 +1,20 @@
 # runtime
 
-Sets up the PicosecCI runtime in your job. Your tests can then run on it. The action fetches the runtime at the version you pin, runs its setup, and exports two variables for every later step in the job.
+Sets up the PicosecCI runtime in your job, so your tests can run on it. The action downloads the runtime package for the version you pin, checks it against the sha256 you were given, runs its setup, and exports two variables for every later step in the job.
 
 ## What you need
 
-- The read-only SSH deploy key you were given, stored as a repository or organization secret.
-- A pinned version, as the full 40-character commit id you were given. Branch names and short ids are refused.
+- The read-only access token you were given, stored as a repository or organization secret.
+- A pinned version and the package's sha256, both given to you with the token.
 - A Linux x64 runner. That can be `ubuntu-latest` or a self-hosted Linux x64 runner.
 
 ## Inputs
 
 | input | default | meaning |
 |---|---|---|
-| `key` | required | the deploy key, passed from a secret |
-| `version` | required | the runtime version, a full commit id |
+| `token` | required | the access token, passed from a secret |
+| `version` | required | the runtime version, for example `v0.1.0` |
+| `sha256` | required | the package's sha256 for that version |
 
 ## What it exports
 
@@ -29,21 +30,22 @@ The same two values are also step outputs, named `runtime` and `run`.
 ```yaml
 - uses: RayyanZahid/picosecci/actions/runtime@<commit-sha>
   with:
-    key: ${{ secrets.PICOSEC_RUNTIME_KEY }}
-    version: <the 40-character version you were given>
-- run: $PICOSEC_RUN npm test
+    token: ${{ secrets.PICOSEC_RELEASE_TOKEN }}
+    version: v0.1.0
+    sha256: <the 64-character sha256 you were given>
+- run: $PICOSEC_RUN vitest run
 ```
 
 ## How long it takes
 
-The first run on a runner takes a minute or two, because the runtime sets itself up from scratch. Later runs on the same runner reuse what the first run cached and start in seconds. A GitHub-hosted runner starts empty in every job, so every job there takes the first-run time.
+The first run on a runner takes about a minute, because the runtime installs what it needs. Later runs on the same self-hosted runner reuse that install and start in seconds. A GitHub-hosted runner starts empty in every job, so every job there takes the first-run time.
 
 ## Safety
 
-The key is written to a file that only the runner's user can read. That file is deleted as soon as the fetch ends, and git keeps no copy of it. The fetch accepts only GitHub's published host key. The runtime lands in `$RUNNER_TEMP/picosec-runtime`, outside your checkout.
+The token is only used for the download and is never written to disk. The package must match the sha256 you pinned, or the step fails before anything in it runs. The runtime checks its own files again during setup. It lands in `$RUNNER_TEMP/picosec-runtime`, outside your checkout.
 
 ## Limits
 
 - Linux x64 only.
-- The self-test in this repository does not run this action, because it needs a deploy key. It is tested where the key exists.
+- The self-test in this repository does not run this action, because it needs an access token. It is tested where the token exists.
 - Do not use it in a workflow that runs for pull requests from forks. Secrets are not passed to those runs, so the step fails there.

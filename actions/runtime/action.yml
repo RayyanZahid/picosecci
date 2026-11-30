@@ -1,14 +1,17 @@
 name: picosecci-runtime
-description: Set up the PicosecCI runtime at a pinned version and export PICOSEC_RUNTIME and PICOSEC_RUN for later steps.
+description: Download the PicosecCI runtime at a pinned version, check it, and export PICOSEC_RUNTIME and PICOSEC_RUN for later steps.
 inputs:
-  key:
-    description: The read-only SSH deploy key you were given. Pass it from a secret, never as plain text.
+  token:
+    description: The read-only access token you were given. Pass it from a secret, never as plain text.
     required: true
   version:
-    description: The runtime version to use, as a full 40-character commit id.
+    description: The runtime version you were given, for example v0.1.0.
+    required: true
+  sha256:
+    description: The sha256 of the runtime package for that version, as you were given it.
     required: true
   repository:
-    description: The repository the runtime is fetched from.
+    description: Where the runtime packages are published.
     required: false
     default: RayyanZahid/picosecci-runtime
 outputs:
@@ -21,40 +24,34 @@ outputs:
 runs:
   using: composite
   steps:
-    # actions/checkout only writes inside the workspace, so the fetch is done with git directly. The key
-    # lives in a file readable only by this user for the length of the fetch, git stores no credentials,
-    # and the host key is GitHub's published ed25519 key.
-    - name: fetch the runtime
+    - name: download and check the runtime
       shell: bash
       env:
-        PICOSEC_KEY: ${{ inputs.key }}
+        GH_TOKEN: ${{ inputs.token }}
         PICOSEC_VERSION: ${{ inputs.version }}
+        PICOSEC_SHA256: ${{ inputs.sha256 }}
         PICOSEC_REPOSITORY: ${{ inputs.repository }}
       run: |
         set -euo pipefail
-        [ -n "$PICOSEC_KEY" ] || { echo "key is empty. Pass the deploy key from a repository or organization secret."; exit 1; }
-        [[ "$PICOSEC_VERSION" =~ ^[0-9a-f]{40}$ ]] || { echo "version must be a full 40-character commit id"; exit 1; }
+        [ -n "$GH_TOKEN" ] || { echo "token is empty. Pass the access token from a repository or organization secret."; exit 1; }
+        [[ "$PICOSEC_VERSION" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "version must be the release name you were given, such as v0.1.0"; exit 1; }
+        [[ "$PICOSEC_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "sha256 must be 64 lowercase hex characters"; exit 1; }
         [[ "$PICOSEC_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "repository must be owner/name"; exit 1; }
-        dest="${RUNNER_TEMP:?RUNNER_TEMP is not set}/picosec-runtime"
-        secrets=$(mktemp -d "$RUNNER_TEMP/picosec-ssh.XXXXXX")
-        trap 'rm -rf "$secrets"' EXIT
-        chmod 700 "$secrets"
-        (umask 077 && printf '%s\n' "$PICOSEC_KEY" >"$secrets/key")
-        echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >"$secrets/known_hosts"
-        export GIT_SSH_COMMAND="ssh -i $secrets/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$secrets/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes"
-        rm -rf "$dest"
-        git init -q "$dest"
-        git -C "$dest" remote add origin "git@github.com:$PICOSEC_REPOSITORY.git"
-        git -C "$dest" -c protocol.version=2 fetch -q --depth 1 --no-tags origin "$PICOSEC_VERSION"
-        git -C "$dest" checkout -q --detach FETCH_HEAD
-        test "$(git -C "$dest" rev-parse HEAD)" = "$PICOSEC_VERSION"
-        echo "runtime $PICOSEC_VERSION fetched into $dest"
-    # The runtime's own setup script builds or reuses its cached parts and writes PICOSEC_RUNTIME and
-    # PICOSEC_RUN to $GITHUB_ENV, which later steps then see.
+        [ "$(uname -s)-$(uname -m)" = "Linux-x86_64" ] || { echo "the runtime needs a Linux x64 runner"; exit 1; }
+        dl="$(mktemp -d "${RUNNER_TEMP:?RUNNER_TEMP is not set}/picosec-dl.XXXXXX")"
+        trap 'rm -rf "$dl"' EXIT
+        gh release download "$PICOSEC_VERSION" --repo "$PICOSEC_REPOSITORY" \
+          --pattern "picosec-runtime-*-linux-x64.tar.gz" --dir "$dl"
+        pkg="$(ls "$dl"/picosec-runtime-*-linux-x64.tar.gz)"
+        echo "$PICOSEC_SHA256  $pkg" | sha256sum -c --quiet - || { echo "the downloaded package does not match the sha256 you pinned"; exit 1; }
+        dest="$RUNNER_TEMP/picosec-runtime"
+        rm -rf "$dest" && mkdir -p "$dest"
+        tar -xzf "$pkg" -C "$dest" --strip-components=1
+        echo "runtime $PICOSEC_VERSION downloaded and checked"
     - name: set up the runtime
       shell: bash
       working-directory: ${{ runner.temp }}/picosec-runtime
-      run: bash scripts/ci-setup.sh
+      run: bash ./ci-setup.sh
     - id: export
       name: check what the setup exported
       shell: bash
@@ -62,8 +59,6 @@ runs:
         set -euo pipefail
         [ -n "${PICOSEC_RUNTIME:-}" ] || { echo "the runtime's setup did not export PICOSEC_RUNTIME"; exit 1; }
         [ -n "${PICOSEC_RUN:-}" ] || { echo "the runtime's setup did not export PICOSEC_RUN"; exit 1; }
-        echo "PICOSEC_RUNTIME=$PICOSEC_RUNTIME"
-        echo "PICOSEC_RUN=$PICOSEC_RUN"
         {
           echo "runtime=$PICOSEC_RUNTIME"
           echo "run=$PICOSEC_RUN"

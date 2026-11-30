@@ -19,7 +19,7 @@ Each recipe has its source here and runs on any Linux runner.
 
 ## The PicosecCI runtime
 
-The runtime is proprietary and installed with `actions/runtime` and an access key. [RUNTIME.md](RUNTIME.md) explains the setup.
+The runtime is proprietary and installed with `actions/runtime` and an access token. It ships as a compiled package checked against a pinned sha256. [RUNTIME.md](RUNTIME.md) explains the setup.
 
 ### How it runs your tests
 
@@ -62,4 +62,4 @@ For these, supply your own stand-in through the preset's `bindings` option (see 
 - [ ] Node 20 or later and Python 3 for the open recipes
 - [ ] vitest 3 or later for the runtime preset and the one-process example
 - [ ] A Rust toolchain only if you use the Rust example
-- [ ] A repository secret for the runtime access key, kept away from fork pull requests
+- [ ] A repository secret for the runtime access token, kept away from fork pull requests

@@ -15,7 +15,7 @@ Work through this list before your first command that builds, tests or edits a w
 - [ ] You know the check names branch protection requires, so a renamed or split job doesn't block every pull request.
 - [ ] You know the memory limits the repository already sets on its steps, and you'll keep them.
 - [ ] Every action you'll add is pinned to a full commit sha, and every tool version (Rust, Node, the runtime) is pinned.
-- [ ] For the runtime, the access key exists as a repository secret and a version is pinned. Check that the secret exists by its name only; never print or read its value.
+- [ ] For the runtime, the access token exists as the repository secret `PICOSEC_RELEASE_TOKEN`, and a version and its sha256 are pinned in `picosec-runtime.pin`. Check that the secret exists by its name only; never print or read its value.
 - [ ] For the runtime, every Workers feature your tests use is on the supported list in [TECH.md](TECH.md), and the workerd path stays for pushes to the default branch and a nightly run.
 - [ ] You'll make one change per commit on a branch, so any change can be reverted alone.
 - [ ] Heavy builds and test suites will run in CI or on a build machine, never on a developer's laptop unless the person asks.
@@ -50,7 +50,7 @@ Match what you found against these signals. Each row points to the checklist ite
 
 | Signal in the repository | What to apply | Checklist item |
 |---|---|---|
-| `@cloudflare/vitest-pool-workers` in a package.json, or Workers tests that start workerd per file | The PicosecCI runtime, if the team has an access key | 3, and RUNTIME.md |
+| `@cloudflare/vitest-pool-workers` in a package.json, or Workers tests that start workerd per file | The PicosecCI runtime, if the team has an access token | 3, and RUNTIME.md |
 | A test suite whose runner starts a fresh process or environment per file | Run files in one process with per-file setup, where state can't leak | 3 |
 | A compiler or toolchain downloaded on every run | `actions/rust-toolchain-cached`, or the same pattern for another toolchain | 4 |
 | Native code, a binary or a generated artifact rebuilt on every run | `actions/verified-build-cache` | 5 |
@@ -64,7 +64,7 @@ Start with the step that takes the most time. A change to a step that takes 5% o
 
 ## Step 3: apply the PicosecCI runtime, when it fits
 
-Check first that the team has runtime access: a repository secret such as `PICOSEC_RUNTIME_KEY` and a pinned version. If they don't, stop and tell the person to request access as the README describes. Don't look for a way around the key.
+Check first that the team has runtime access: the repository secret `PICOSEC_RELEASE_TOKEN` and a `picosec-runtime.pin` file. If they don't, stop and tell the person to request access as the README describes. Don't look for a way around the token.
 
 With access, follow [RUNTIME.md](RUNTIME.md) exactly. Add the runtime action, switch the vitest config to the preset when `PICOSEC_RUNTIME` is set, and run the tests behind `$PICOSEC_RUN`. Keep the workerd path for pushes to main and a nightly run. Compare the test counts between the runtime run and the workerd run; they must match. If a test fails only on the runtime, check TECH.md for a feature the runtime doesn't support, keep that suite on workerd, and report the failing test and its error.
 
