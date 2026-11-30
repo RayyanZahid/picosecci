@@ -1,0 +1,98 @@
+name: rust-toolchain-cached
+description: Install a Rust toolchain once per runner into the runner's tool cache, from a rustup-init whose sha256 is checked.
+inputs:
+  toolchain:
+    description: The Rust toolchain to install and use, such as 1.99.0. A fixed version keeps every run on the same compiler.
+    required: false
+    default: "1.99.0"
+  components:
+    description: Extra rustup components, separated by spaces or commas, such as "clippy rustfmt".
+    required: false
+    default: ""
+  targets:
+    description: Extra compilation targets, separated by spaces or commas.
+    required: false
+    default: ""
+  rustup-init-version:
+    description: The rustup-init release to download.
+    required: false
+    default: "1.28.2"
+  rustup-init-target:
+    description: The host triple of the rustup-init binary. Change rustup-init-sha256 with it.
+    required: false
+    default: x86_64-unknown-linux-gnu
+  rustup-init-sha256:
+    description: The sha256 of that rustup-init binary. The download fails the step if it does not match.
+    required: false
+    default: 20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c
+outputs:
+  rustup-home:
+    description: The RUSTUP_HOME this action set.
+    value: ${{ steps.install.outputs.rustup-home }}
+  cargo-home:
+    description: The CARGO_HOME this action set.
+    value: ${{ steps.install.outputs.cargo-home }}
+  rustc-version:
+    description: The output of rustc --version for the toolchain.
+    value: ${{ steps.install.outputs.rustc-version }}
+  installed:
+    description: true when this run downloaded something, false when everything was already in the tool cache.
+    value: ${{ steps.install.outputs.installed }}
+runs:
+  using: composite
+  steps:
+    - id: install
+      shell: bash
+      env:
+        TOOLCHAIN: ${{ inputs.toolchain }}
+        COMPONENTS: ${{ inputs.components }}
+        TARGETS: ${{ inputs.targets }}
+        INIT_VERSION: ${{ inputs.rustup-init-version }}
+        INIT_TARGET: ${{ inputs.rustup-init-target }}
+        INIT_SHA256: ${{ inputs.rustup-init-sha256 }}
+      run: |
+        set -euo pipefail
+        valid() { [[ "$1" =~ ^[A-Za-z0-9._-]+$ ]]; }
+        valid "$TOOLCHAIN" || { echo "toolchain \"$TOOLCHAIN\" has characters other than letters, digits, dot, dash and underscore"; exit 1; }
+        valid "$INIT_VERSION" && valid "$INIT_TARGET" || { echo "rustup-init-version and rustup-init-target must be plain names"; exit 1; }
+        [[ "$INIT_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "rustup-init-sha256 must be 64 lowercase hex characters"; exit 1; }
+        root="${RUNNER_TOOL_CACHE:?RUNNER_TOOL_CACHE is not set}/picosecci-rust"
+        export RUSTUP_HOME="$root/rustup" CARGO_HOME="$root/cargo"
+        mkdir -p "$root"
+        installed=false
+        # One install at a time, in case several runners on one machine share this tool cache.
+        exec 9>"$root/.lock"
+        flock 9
+        if [ ! -x "$CARGO_HOME/bin/rustup" ]; then
+          init="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rustup-init.XXXXXX")/rustup-init"
+          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$init" \
+            "https://static.rust-lang.org/rustup/archive/$INIT_VERSION/$INIT_TARGET/rustup-init"
+          echo "$INIT_SHA256  $init" | sha256sum -c -
+          chmod +x "$init"
+          "$init" -y --no-modify-path --profile minimal --default-toolchain none
+          rm -rf "$(dirname "$init")"
+          installed=true
+        fi
+        args=()
+        read -ra items <<<"${COMPONENTS//,/ }"
+        for c in "${items[@]}"; do valid "$c" || { echo "bad component \"$c\""; exit 1; }; args+=(--component "$c"); done
+        read -ra items <<<"${TARGETS//,/ }"
+        for t in "${items[@]}"; do valid "$t" || { echo "bad target \"$t\""; exit 1; }; args+=(--target "$t"); done
+        compgen -G "$RUSTUP_HOME/toolchains/$TOOLCHAIN-*" >/dev/null || installed=true
+        "$CARGO_HOME/bin/rustup" toolchain install "$TOOLCHAIN" --profile minimal --no-self-update "${args[@]}"
+        flock -u 9
+        # RUSTUP_TOOLCHAIN picks the toolchain for this job without changing the shared default.
+        {
+          echo "RUSTUP_HOME=$RUSTUP_HOME"
+          echo "CARGO_HOME=$CARGO_HOME"
+          echo "RUSTUP_TOOLCHAIN=$TOOLCHAIN"
+        } >>"$GITHUB_ENV"
+        echo "$CARGO_HOME/bin" >>"$GITHUB_PATH"
+        version=$(RUSTUP_TOOLCHAIN="$TOOLCHAIN" "$CARGO_HOME/bin/rustc" --version)
+        echo "$version (installed=$installed)"
+        {
+          echo "rustup-home=$RUSTUP_HOME"
+          echo "cargo-home=$CARGO_HOME"
+          echo "rustc-version=$version"
+          echo "installed=$installed"
+        } >>"$GITHUB_OUTPUT"

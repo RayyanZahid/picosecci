@@ -1,0 +1,16 @@
+# scripts
+
+Plain scripts that need nothing beyond bash, coreutils, awk and Python 3. Copy the one you need.
+
+`memguard.sh` runs one command under a memory limit, records its peak, and stops only that command if it goes over. The [memguard action](../actions/memguard/) wraps it, and its README explains how it measures.
+
+`ab.sh` times two commands against each other on one machine. It runs them for a number of rounds and alternates which one goes first. It prints each side's median and the change in percent, and it refuses to name a winner when the difference is inside the spread between rounds.
+
+```bash
+scripts/ab.sh -n 7 'npm test' 'npm test -- --pool=threads'
+scripts/ab.sh -n 5 --dir-a ../old-checkout --dir-b . 'npm run build' 'npm run build'
+```
+
+It exits 0 for a clear result, 3 when there is no clear difference, and 1 when a command fails. The spread is the larger of the two sides' ranges (slowest round minus fastest). That test is strict on purpose, and more rounds or a quieter machine narrow it. Run it on the machine whose speed you care about, with nothing else heavy running.
+
+`stall-check/` watches self-hosted runners for jobs that wait while a runner sits idle. See [its README](stall-check/README.md).

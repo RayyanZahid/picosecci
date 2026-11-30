@@ -1,0 +1,266 @@
+# Exercises every action and script in this repository on a small fixture.
+#
+# This workflow runs only on GitHub-hosted runners (ubuntu-latest), never on self-hosted ones. The
+# repository is public, and a pull request from a fork runs this workflow with the fork's code, so a
+# self-hosted runner here would run a stranger's code on our machine.
+#
+# On hosted runners the tool cache starts empty in every job, so each job below runs an action twice
+# to see the cold run and the warm run inside one job.
+#
+# actions/runtime is not tested here, because it needs a deploy key that this public workflow must
+# never hold.
+name: selftest
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: selftest-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  rust:
+    name: rust-toolchain-cached and verified-build-cache
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+
+      - name: install Rust (cold)
+        id: rust1
+        uses: ./actions/rust-toolchain-cached
+        with:
+          toolchain: "1.99.0"
+      - name: install Rust again (warm)
+        id: rust2
+        uses: ./actions/rust-toolchain-cached
+        with:
+          toolchain: "1.99.0"
+      - name: the second install downloaded nothing and the job uses the cached toolchain
+        env:
+          FIRST: ${{ steps.rust1.outputs.installed }}
+          SECOND: ${{ steps.rust2.outputs.installed }}
+          VERSION: ${{ steps.rust2.outputs.rustc-version }}
+        run: |
+          echo "first=$FIRST second=$SECOND version=$VERSION"
+          test "$FIRST" = true
+          test "$SECOND" = false
+          case "$VERSION" in "rustc 1.99.0 "*) ;; *) echo "unexpected version"; exit 1 ;; esac
+          test "$(command -v cargo)" = "$RUNNER_TOOL_CACHE/picosecci-rust/cargo/bin/cargo"
+          test "$(rustc --version)" = "$VERSION"
+
+      - name: build the fixture add-on (cold)
+        id: build1
+        uses: ./actions/verified-build-cache
+        with:
+          name: fixture-addon
+          key: ${{ hashFiles('examples/fixtures/rust-addon/Cargo.*', 'examples/fixtures/rust-addon/src/**') }} ${{ steps.rust2.outputs.rustc-version }} ${{ runner.os }}-${{ runner.arch }}
+          working-directory: examples/fixtures/rust-addon
+          build: cargo build --release --locked
+          outputs: target/release/libpicosecci_fixture.so
+      - name: remove the build output, so the warm run has to restore it
+        run: rm -rf examples/fixtures/rust-addon/target
+      - name: use the cached add-on (warm)
+        id: build2
+        uses: ./actions/verified-build-cache
+        with:
+          name: fixture-addon
+          key: ${{ hashFiles('examples/fixtures/rust-addon/Cargo.*', 'examples/fixtures/rust-addon/src/**') }} ${{ steps.rust2.outputs.rustc-version }} ${{ runner.os }}-${{ runner.arch }}
+          working-directory: examples/fixtures/rust-addon
+          build: echo "the warm run must not build"; exit 1
+          outputs: target/release/libpicosecci_fixture.so
+      - name: the warm run restored the add-on without building
+        env:
+          FIRST: ${{ steps.build1.outputs.hit }}
+          SECOND: ${{ steps.build2.outputs.hit }}
+        run: |
+          echo "first=$FIRST second=$SECOND"
+          test "$FIRST" = false
+          test "$SECOND" = true
+          nm -D --defined-only examples/fixtures/rust-addon/target/release/libpicosecci_fixture.so | grep -w picosecci_add
+
+      - name: change a file in the cache
+        env:
+          CACHED: ${{ steps.build2.outputs.path }}
+        run: printf 'x' >>"$CACHED/target/release/libpicosecci_fixture.so"
+      - name: use the changed cache (must fail)
+        id: build3
+        continue-on-error: true
+        uses: ./actions/verified-build-cache
+        with:
+          name: fixture-addon
+          key: ${{ hashFiles('examples/fixtures/rust-addon/Cargo.*', 'examples/fixtures/rust-addon/src/**') }} ${{ steps.rust2.outputs.rustc-version }} ${{ runner.os }}-${{ runner.arch }}
+          working-directory: examples/fixtures/rust-addon
+          build: exit 1
+          outputs: target/release/libpicosecci_fixture.so
+
+      - name: a folder for a plain-file cache entry
+        run: |
+          mkdir -p "$RUNNER_TEMP/extra"
+          echo one >"$RUNNER_TEMP/extra/a.txt"
+      - name: cache two plain files
+        id: plain1
+        uses: ./actions/verified-build-cache
+        with:
+          name: plain
+          key: plain-file-1
+          working-directory: ${{ runner.temp }}/extra
+          build: echo two >b.txt
+          outputs: |
+            a.txt
+            b.txt
+      - name: put an unlisted file into that entry
+        env:
+          CACHED: ${{ steps.plain1.outputs.path }}
+        run: echo three >"$CACHED/c.txt"
+      - name: use the entry with the unlisted file (must fail)
+        id: plain2
+        continue-on-error: true
+        uses: ./actions/verified-build-cache
+        with:
+          name: plain
+          key: plain-file-1
+          working-directory: ${{ runner.temp }}/extra
+          build: exit 1
+          outputs: |
+            a.txt
+            b.txt
+      - name: both changed cache entries failed their step
+        env:
+          CHANGED: ${{ steps.build3.outcome }}
+          ADDED: ${{ steps.plain2.outcome }}
+        run: |
+          echo "changed=$CHANGED added=$ADDED"
+          test "$CHANGED" = failure
+          test "$ADDED" = failure
+
+  memguard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - name: a step under its limit passes
+        uses: ./actions/memguard
+        with:
+          label: under the limit
+          limit-mb: 300
+          run: python3 -c "x = b'1' * (100 << 20); import time; time.sleep(2)"
+      - name: a step over its limit is stopped
+        id: over
+        continue-on-error: true
+        uses: ./actions/memguard
+        with:
+          label: over the limit
+          limit-mb: 200
+          run: python3 -c "x = b'1' * (400 << 20); import time; time.sleep(60)"
+      - name: the script directly, in each mode
+        run: |
+          set -u
+          for method in auto cgroup session; do
+            echo "== $method"
+            # The exit code passes through.
+            rc=0; MEMGUARD_METHOD=$method scripts/memguard.sh "exit 7" bash -c 'exit 7' || rc=$?
+            test "$rc" = 7
+            # A child process counts, and is stopped with its parent.
+            rc=0; start=$(date +%s)
+            MEMGUARD_METHOD=$method MEMGUARD_LIMIT_MB=150 scripts/memguard.sh "child over" \
+              bash -c 'python3 -c "x = b\"1\" * (300 << 20); import time; time.sleep(60)" & wait' || rc=$?
+            test "$rc" = 137
+            test $(( $(date +%s) - start )) -lt 30
+          done
+          # Nothing the guard started is left running.
+          ! pgrep -f '^python3 -c x = b'
+      - name: the over-limit step failed
+        env:
+          OVER: ${{ steps.over.outcome }}
+        run: test "$OVER" = failure
+
+  tsc:
+    name: tsc-incremental
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: examples/fixtures/ts-project
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: "22"
+      - run: npm ci --ignore-scripts
+      - name: typecheck (cold)
+        id: t1
+        uses: ./actions/tsc-incremental
+        with:
+          working-directory: examples/fixtures/ts-project
+      - name: typecheck (warm)
+        id: t2
+        uses: ./actions/tsc-incremental
+        with:
+          working-directory: examples/fixtures/ts-project
+      - name: add a type error
+        run: |
+          echo 'export const bad: number = "not a number";' >src/bad.ts
+      - name: typecheck with the error (must fail)
+        id: t3
+        continue-on-error: true
+        uses: ./actions/tsc-incremental
+        with:
+          working-directory: examples/fixtures/ts-project
+      - name: cold, then warm, then the error was caught
+        env:
+          FIRST: ${{ steps.t1.outputs.warm }}
+          SECOND: ${{ steps.t2.outputs.warm }}
+          INFO: ${{ steps.t2.outputs.tsbuildinfo }}
+          ERROR: ${{ steps.t3.outcome }}
+        run: |
+          echo "first=$FIRST second=$SECOND error=$ERROR info=$INFO"
+          test "$FIRST" = false
+          test "$SECOND" = true
+          test -s "$INFO"
+          test "$ERROR" = failure
+
+  scripts:
+    name: stall-check and ab.sh
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - name: stall-check tests
+        run: python3 -I scripts/stall-check/test_stall_check.py -v
+      - name: shellcheck
+        run: shellcheck -S warning scripts/*.sh actions/verified-build-cache/verified-build-cache.sh
+      - name: ab.sh names a clear difference
+        run: |
+          out=$(scripts/ab.sh -n 5 'sleep 0.05' 'sleep 0.4')
+          echo "$out"
+          grep -q 'B takes .* more time than A' <<<"$out"
+      - name: ab.sh refuses when the spread is bigger than the difference
+        env:
+          # B is fast on even calls and slow on odd ones, so its rounds spread wider than the gap to A.
+          B: 'n=$(cat "$C" 2>/dev/null || echo 0); echo $((n + 1)) >"$C"; if [ $((n % 2)) = 1 ]; then sleep 0.5; fi'
+        run: |
+          rc=0
+          out=$(C="$RUNNER_TEMP/ab-counter" scripts/ab.sh -n 3 -w 0 'sleep 0.1' "$B") || rc=$?
+          echo "$out"
+          test "$rc" = 3
+          grep -q 'no clear difference' <<<"$out"
+      - name: ab.sh fails when a command fails
+        run: |
+          rc=0
+          scripts/ab.sh -n 3 -w 0 'true' 'exit 4' || rc=$?
+          test "$rc" = 1

@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="258" viewBox="0 0 760 258" role="img" aria-labelledby="t d">
+<title id="t">Pull request CI time</title>
+<desc id="d">One real TypeScript and Workers repo, wall time of a pull request run</desc>
+<rect x="0.5" y="0.5" width="759" height="257" rx="12" fill="#161b22" stroke="#30363d"/>
+<g font-family='-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif'>
+<text x="28" y="42" font-size="17" font-weight="600" fill="#e6edf3">Pull request CI time</text>
+<text x="28" y="64" font-size="13" fill="#9da7b3">One real TypeScript and Workers repo, wall time of a pull request run</text>
+<text x="314" y="101" font-size="14" text-anchor="end" fill="#e6edf3">Tests in workerd</text>
+<text x="314" y="118" font-size="12" text-anchor="end" fill="#9da7b3">median, Nov 19</text>
+<path d="M328,92 H640 Q644,92 644,96 V110 Q644,114 640,114 H328 Z" fill="#6e7681"/>
+<text x="652" y="108" font-size="14" font-weight="600" fill="#e6edf3">15.0 min</text>
+<text x="314" y="153" font-size="14" text-anchor="end" fill="#e6edf3">Tests on the PicosecCI runtime</text>
+<text x="314" y="170" font-size="12" text-anchor="end" fill="#9da7b3">Nov 20</text>
+<path d="M328,144 H437.76 Q441.76,144 441.76,148 V162 Q441.76,166 437.76,166 H328 Z" fill="#6e7681"/>
+<text x="449.76" y="160" font-size="14" font-weight="600" fill="#e6edf3">5.4 min</text>
+<text x="314" y="205" font-size="14" text-anchor="end" fill="#e6edf3" font-weight="600">With the PicosecCI recipes</text>
+<text x="314" y="222" font-size="12" text-anchor="end" fill="#9da7b3">longest of two parallel jobs, Nov 30</text>
+<path d="M328,196 H370.3466666666667 Q374.3466666666667,196 374.3466666666667,200 V214 Q374.3466666666667,218 370.3466666666667,218 H328 Z" fill="#338ced"/>
+<text x="382.3466666666667" y="212" font-size="14" font-weight="600" fill="#e6edf3">2.2 min</text>
+<line x1="328" y1="84" x2="328" y2="226" stroke="#6e7681" stroke-width="1"/>
+
+</g>
+</svg>

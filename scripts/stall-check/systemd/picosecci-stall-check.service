@@ -1,0 +1,32 @@
+# One run of the stall check. It reads GitHub and appends to a log.
+#
+# It runs as a dynamic user, because a token file readable by the runner's user would be readable by
+# every CI job. Install: copy stall_check.py to /usr/local/lib/picosecci-stall-check/, copy the three
+# files in this folder to /etc/systemd/system/, put a read-only token at
+# /etc/picosecci-stall-check/gh-token (owner root, mode 600), set the three Environment lines below,
+# then run: systemctl daemon-reload && systemctl enable --now picosecci-stall-check.timer
+[Unit]
+Description=Self-hosted runner stall check
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Slice=picosecci-stall-check.slice
+ExecStart=/usr/bin/python3 -I /usr/local/lib/picosecci-stall-check/stall_check.py
+DynamicUser=yes
+LoadCredential=gh-token:/etc/picosecci-stall-check/gh-token
+StateDirectory=picosecci-stall-check
+LogsDirectory=picosecci-stall-check
+LogsDirectoryMode=0755
+Environment=STALL_ORG=your-org
+Environment=STALL_REPO=your-repo
+Environment=STALL_LABEL=your-runner-label
+Environment=STALL_STATE=/var/lib/picosecci-stall-check/state.json
+Environment=STALL_LOG=/var/log/picosecci-stall-check/stall.log
+UMask=0022
+TimeoutStartSec=50
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes

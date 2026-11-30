@@ -1,0 +1,66 @@
+# Two jobs that run side by side, and one gate job that passes only when both passed.
+#
+# A pull request then waits for the longer of the two jobs rather than their sum, and branch protection
+# (or a merge queue, or a person) needs to look at one check, `gate`, however the work is split. Adding
+# or renaming a job means changing `needs` here, never the branch protection settings.
+#
+# The steps both jobs share are written once as YAML anchors (&name) in the first job and named again
+# (*name) in the second. GitHub Actions has supported anchors since 2025. If your tooling does not
+# understand them, copy the steps instead.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# On a branch, a newer push cancels the older run. On main every commit keeps its own run.
+concurrency:
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  lint-and-unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - &checkout
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - &setup-node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: "22"
+          cache: npm
+      - &install
+        name: install
+        run: npm ci
+      - run: npm run lint
+      - run: npm run test:unit
+
+  typecheck-and-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *setup-node
+      - *install
+      - uses: RayyanZahid/picosecci/actions/tsc-incremental@<commit-sha>
+      - run: npm run test:integration
+
+  # The one check to require. `if: always()` makes it run, and fail, when a job it needs failed or was
+  # cancelled. Without it a failed dependency would skip the gate, and a skipped check counts as passing.
+  gate:
+    needs: [lint-and-unit, typecheck-and-integration]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: every job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done

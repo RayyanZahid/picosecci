@@ -1,0 +1,48 @@
+{
+  "ci_time": {
+    "title": "Pull request CI time",
+    "subtitle": "One real TypeScript and Workers repo, wall time of a pull request run",
+    "unit": "min",
+    "decimals": 1,
+    "bars": [
+      {
+        "label": "Tests in workerd",
+        "detail": "median, Nov 19",
+        "value": 15.0
+      },
+      {
+        "label": "Tests on the PicosecCI runtime",
+        "detail": "Nov 20",
+        "value": 5.4
+      },
+      {
+        "label": "With the PicosecCI recipes",
+        "detail": "longest of two parallel jobs, Nov 30",
+        "value": 2.2
+      }
+    ]
+  },
+  "server_suite": {
+    "title": "Server test suite",
+    "subtitle": "The slowest step of the same pipeline",
+    "unit": "s",
+    "decimals": 0,
+    "bars": [
+      {
+        "label": "workerd, a fresh runtime per file",
+        "detail": "",
+        "value": 635
+      },
+      {
+        "label": "PicosecCI runtime, a process per file",
+        "detail": "",
+        "value": 102
+      },
+      {
+        "label": "PicosecCI runtime, one process",
+        "detail": "",
+        "value": 46
+      }
+    ]
+  }
+}

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="258" viewBox="0 0 760 258" role="img" aria-labelledby="t d">
+<title id="t">Server test suite</title>
+<desc id="d">The slowest step of the same pipeline</desc>
+<rect x="0.5" y="0.5" width="759" height="257" rx="12" fill="#ffffff" stroke="#d0d7de"/>
+<g font-family='-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif'>
+<text x="28" y="42" font-size="17" font-weight="600" fill="#191919">Server test suite</text>
+<text x="28" y="64" font-size="13" fill="#57606a">The slowest step of the same pipeline</text>
+<text x="314" y="101" font-size="14" text-anchor="end" fill="#191919">workerd, a fresh runtime per file</text>
+<path d="M328,92 H640 Q644,92 644,96 V110 Q644,114 640,114 H328 Z" fill="#8c959f"/>
+<text x="652" y="108" font-size="14" font-weight="600" fill="#191919">635 s</text>
+<text x="314" y="153" font-size="14" text-anchor="end" fill="#191919">PicosecCI runtime, a process per file</text>
+<path d="M328,144 H374.7590551181102 Q378.7590551181102,144 378.7590551181102,148 V162 Q378.7590551181102,166 374.7590551181102,166 H328 Z" fill="#8c959f"/>
+<text x="386.7590551181102" y="160" font-size="14" font-weight="600" fill="#191919">102 s</text>
+<text x="314" y="205" font-size="14" text-anchor="end" fill="#191919" font-weight="600">PicosecCI runtime, one process</text>
+<path d="M328,196 H346.8913385826772 Q350.8913385826772,196 350.8913385826772,200 V214 Q350.8913385826772,218 346.8913385826772,218 H328 Z" fill="#257de0"/>
+<text x="358.8913385826772" y="212" font-size="14" font-weight="600" fill="#191919">46 s</text>
+<line x1="328" y1="84" x2="328" y2="226" stroke="#8c959f" stroke-width="1"/>
+
+</g>
+</svg>

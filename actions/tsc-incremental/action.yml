@@ -1,0 +1,65 @@
+name: tsc-incremental
+description: Run tsc --noEmit --incremental with the .tsbuildinfo kept in the runner's tool cache, so later runs recheck only what changed.
+inputs:
+  project:
+    description: The tsconfig file, relative to working-directory.
+    required: false
+    default: tsconfig.json
+  working-directory:
+    description: Where tsc runs.
+    required: false
+    default: .
+  key:
+    description: Names the cache entry. The default is the repository and the project path, so each project in each repository keeps its own.
+    required: false
+    default: ""
+  tsc:
+    description: The command that starts tsc.
+    required: false
+    default: npx --no-install tsc
+  args:
+    description: Extra arguments for tsc.
+    required: false
+    default: ""
+outputs:
+  warm:
+    description: true when a .tsbuildinfo from an earlier run was there to start from.
+    value: ${{ steps.tsc.outputs.warm }}
+  tsbuildinfo:
+    description: The path of the .tsbuildinfo file.
+    value: ${{ steps.tsc.outputs.tsbuildinfo }}
+runs:
+  using: composite
+  steps:
+    - id: tsc
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        TSCI_PROJECT: ${{ inputs.project }}
+        TSCI_KEY: ${{ inputs.key || format('{0}/{1}/{2}', github.repository, inputs.working-directory, inputs.project) }}
+        TSCI_TSC: ${{ inputs.tsc }}
+        TSCI_ARGS: ${{ inputs.args }}
+      run: |
+        set -euo pipefail
+        [ -f "$TSCI_PROJECT" ] || { echo "no tsconfig at $PWD/$TSCI_PROJECT"; exit 1; }
+        # The key becomes one file name: anything but letters, digits, dot and dash turns into an underscore.
+        name=$(printf '%s' "$TSCI_KEY" | tr -c 'A-Za-z0-9.-' '_' | cut -c1-200)
+        cache="${RUNNER_TOOL_CACHE:?RUNNER_TOOL_CACHE is not set}/picosecci-tsc"
+        mkdir -p "$cache"
+        info="$cache/$name.tsbuildinfo"
+        warm=false
+        [ -f "$info" ] && warm=true
+        echo "tsbuildinfo: $info (warm=$warm)"
+        # One tsc per cache entry at a time, in case several runners on one machine share this tool cache.
+        exec 9>"$info.lock"
+        flock 9
+        read -ra extra <<<"$TSCI_ARGS"
+        set +e
+        $TSCI_TSC --noEmit --incremental --tsBuildInfoFile "$info" -p "$TSCI_PROJECT" "${extra[@]}"
+        rc=$?
+        set -e
+        {
+          echo "warm=$warm"
+          echo "tsbuildinfo=$info"
+        } >>"$GITHUB_OUTPUT"
+        exit "$rc"

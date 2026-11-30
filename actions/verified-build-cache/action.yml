@@ -1,0 +1,43 @@
+name: verified-build-cache
+description: Build something once per cache key into the runner's tool cache, and check its sha256 record on every later use.
+inputs:
+  name:
+    description: A short name for what is built. It names the cache folder, so use letters, digits, dot, dash and underscore.
+    required: true
+  key:
+    description: Everything the build depends on, as text (for example a pinned commit and a compiler version). A different key builds again.
+    required: true
+  build:
+    description: The bash script that builds the outputs, run in working-directory.
+    required: true
+  outputs:
+    description: The files or directories the build leaves, one per line, relative to working-directory.
+    required: true
+  working-directory:
+    description: Where the build runs and where the outputs are copied back to.
+    required: false
+    default: .
+  restore:
+    description: When true, a cache hit copies the outputs back to their paths in working-directory.
+    required: false
+    default: "true"
+outputs:
+  hit:
+    description: true when the outputs came from the cache, false when this run built them.
+    value: ${{ steps.cache.outputs.hit }}
+  path:
+    description: The cache folder that holds the outputs, at the same relative paths.
+    value: ${{ steps.cache.outputs.path }}
+runs:
+  using: composite
+  steps:
+    - id: cache
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        VBC_NAME: ${{ inputs.name }}
+        VBC_KEY: ${{ inputs.key }}
+        VBC_BUILD: ${{ inputs.build }}
+        VBC_OUTPUTS: ${{ inputs.outputs }}
+        VBC_RESTORE: ${{ inputs.restore }}
+      run: exec bash "$GITHUB_ACTION_PATH/verified-build-cache.sh"

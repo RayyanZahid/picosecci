@@ -1,0 +1,61 @@
+# A Node.js package with a Rust native add-on, built once per add-on source and Rust version on each
+# runner, then checked against its sha256 record on every later job.
+#
+# Copy this to .github/workflows/ in your repository and change the paths. Replace <commit-sha> with a
+# full commit of picosecci, so a change there never reaches your CI without you choosing it.
+#
+# The time saving comes from the runner's tool cache, which stays between jobs on a self-hosted runner.
+# On GitHub-hosted runners every job installs Rust and builds the add-on again.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+
+      - uses: RayyanZahid/picosecci/actions/rust-toolchain-cached@<commit-sha>
+        id: rust
+        with:
+          toolchain: "1.99.0"
+
+      # The key holds everything the add-on depends on: its sources and lockfile, the compiler and the
+      # platform. A change to any of them builds a fresh copy; nothing else does.
+      - uses: RayyanZahid/picosecci/actions/verified-build-cache@<commit-sha>
+        with:
+          name: native-addon
+          key: >-
+            ${{ hashFiles('native/Cargo.lock', 'native/Cargo.toml', 'native/src/**') }}
+            ${{ steps.rust.outputs.rustc-version }}
+            ${{ runner.os }}-${{ runner.arch }}
+          working-directory: native
+          build: |
+            CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0 \
+              cargo build --release --locked
+            cp target/release/libnative_addon.so addon.node
+          outputs: addon.node
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: "22"
+
+      - uses: RayyanZahid/picosecci/actions/memguard@<commit-sha>
+        with:
+          label: install
+          limit-mb: 3000
+          run: npm ci
+
+      - uses: RayyanZahid/picosecci/actions/memguard@<commit-sha>
+        with:
+          label: tests
+          limit-mb: 1500
+          run: npm test

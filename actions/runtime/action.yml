@@ -1,0 +1,70 @@
+name: picosecci-runtime
+description: Set up the PicosecCI runtime at a pinned version and export PICOSEC_RUNTIME and PICOSEC_RUN for later steps.
+inputs:
+  key:
+    description: The read-only SSH deploy key you were given. Pass it from a secret, never as plain text.
+    required: true
+  version:
+    description: The runtime version to use, as a full 40-character commit id.
+    required: true
+  repository:
+    description: The repository the runtime is fetched from.
+    required: false
+    default: RayyanZahid/picosecci-runtime
+outputs:
+  runtime:
+    description: The runtime's path (also exported as PICOSEC_RUNTIME).
+    value: ${{ steps.export.outputs.runtime }}
+  run:
+    description: The command prefix to run tests with (also exported as PICOSEC_RUN).
+    value: ${{ steps.export.outputs.run }}
+runs:
+  using: composite
+  steps:
+    # actions/checkout only writes inside the workspace, so the fetch is done with git directly. The key
+    # lives in a file readable only by this user for the length of the fetch, git stores no credentials,
+    # and the host key is GitHub's published ed25519 key.
+    - name: fetch the runtime
+      shell: bash
+      env:
+        PICOSEC_KEY: ${{ inputs.key }}
+        PICOSEC_VERSION: ${{ inputs.version }}
+        PICOSEC_REPOSITORY: ${{ inputs.repository }}
+      run: |
+        set -euo pipefail
+        [ -n "$PICOSEC_KEY" ] || { echo "key is empty. Pass the deploy key from a repository or organization secret."; exit 1; }
+        [[ "$PICOSEC_VERSION" =~ ^[0-9a-f]{40}$ ]] || { echo "version must be a full 40-character commit id"; exit 1; }
+        [[ "$PICOSEC_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "repository must be owner/name"; exit 1; }
+        dest="${RUNNER_TEMP:?RUNNER_TEMP is not set}/picosec-runtime"
+        secrets=$(mktemp -d "$RUNNER_TEMP/picosec-ssh.XXXXXX")
+        trap 'rm -rf "$secrets"' EXIT
+        chmod 700 "$secrets"
+        (umask 077 && printf '%s\n' "$PICOSEC_KEY" >"$secrets/key")
+        echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >"$secrets/known_hosts"
+        export GIT_SSH_COMMAND="ssh -i $secrets/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$secrets/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes"
+        rm -rf "$dest"
+        git init -q "$dest"
+        git -C "$dest" remote add origin "git@github.com:$PICOSEC_REPOSITORY.git"
+        git -C "$dest" -c protocol.version=2 fetch -q --depth 1 --no-tags origin "$PICOSEC_VERSION"
+        git -C "$dest" checkout -q --detach FETCH_HEAD
+        test "$(git -C "$dest" rev-parse HEAD)" = "$PICOSEC_VERSION"
+        echo "runtime $PICOSEC_VERSION fetched into $dest"
+    # The runtime's own setup script builds or reuses its cached parts and writes PICOSEC_RUNTIME and
+    # PICOSEC_RUN to $GITHUB_ENV, which later steps then see.
+    - name: set up the runtime
+      shell: bash
+      working-directory: ${{ runner.temp }}/picosec-runtime
+      run: bash scripts/ci-setup.sh
+    - id: export
+      name: check what the setup exported
+      shell: bash
+      run: |
+        set -euo pipefail
+        [ -n "${PICOSEC_RUNTIME:-}" ] || { echo "the runtime's setup did not export PICOSEC_RUNTIME"; exit 1; }
+        [ -n "${PICOSEC_RUN:-}" ] || { echo "the runtime's setup did not export PICOSEC_RUN"; exit 1; }
+        echo "PICOSEC_RUNTIME=$PICOSEC_RUNTIME"
+        echo "PICOSEC_RUN=$PICOSEC_RUN"
+        {
+          echo "runtime=$PICOSEC_RUNTIME"
+          echo "run=$PICOSEC_RUN"
+        } >>"$GITHUB_OUTPUT"

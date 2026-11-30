@@ -1,0 +1,11 @@
+# Every minute, so a stall shows in the log about STALL_WAIT_S plus one minute after the runner goes quiet.
+[Unit]
+Description=Self-hosted runner stall check, every minute
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

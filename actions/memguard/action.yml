@@ -1,0 +1,34 @@
+name: memguard
+description: Run one command, record its peak memory, and stop only that command if it passes a limit.
+inputs:
+  run:
+    description: The command to run, as a bash script.
+    required: true
+  label:
+    description: The name used in the log line and the step summary row.
+    required: false
+    default: step
+  limit-mb:
+    description: The limit in MiB of anonymous plus shared memory. Past it, the command is stopped and the step fails with exit 137.
+    required: false
+    default: "2048"
+  method:
+    description: auto, cgroup or session. auto uses a transient systemd scope when one can be made, else sums the command's session.
+    required: false
+    default: auto
+  working-directory:
+    description: The directory to run the command in.
+    required: false
+    default: .
+runs:
+  using: composite
+  steps:
+    - name: ${{ inputs.label }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        MEMGUARD_RUN: ${{ inputs.run }}
+        MEMGUARD_LABEL: ${{ inputs.label }}
+        MEMGUARD_LIMIT_MB: ${{ inputs.limit-mb }}
+        MEMGUARD_METHOD: ${{ inputs.method }}
+      run: exec bash "$GITHUB_ACTION_PATH/../../scripts/memguard.sh" "$MEMGUARD_LABEL" bash -eo pipefail -c "$MEMGUARD_RUN"

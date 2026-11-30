@@ -1,0 +1,10 @@
+# A tiny shared library with no dependencies, built by the self-test to exercise
+# rust-toolchain-cached and verified-build-cache.
+[package]
+name = "picosecci-fixture"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]

@@ -1,0 +1,69 @@
+# The fast CI checklist
+
+Work through this list in order. Each item says why it matters, how to do it, what it saved in the pipeline we measured, and which recipe in this repo does it. The numbers come from one TypeScript monorepo whose server code runs as Cloudflare Workers, measured on self-hosted Linux runners in November 2026. Your numbers will differ, so measure your own with item 1 before and after every change.
+
+## 1. Measure before you change anything
+
+A CI change can look faster on one run and be slower on the next, because runners share machines and caches warm up. Run the old and new versions back to back on the same machine, several times, and compare the medians. Keep a change only when it is at least 10% faster, the same tests pass, and the spread between runs is smaller than the gain.
+
+`scripts/ab.sh` runs two commands this way and refuses to claim a result when the noise is bigger than the difference.
+
+## 2. Find the step that dominates
+
+Most of a pipeline's time usually sits in one or two steps. `gh run view <run-id> --json jobs` lists every step's start and end, so you can rank them. In our pipeline the server test suite took 135 of 322 seconds, so that is where the first changes went.
+
+## 3. Stop starting a fresh runtime for every test file
+
+Test runners that give each file its own runtime pay the start-up cost once per file. Our server tests spent 502 of 588 seconds loading code into a fresh copy of workerd, Cloudflare's runtime, and 67 seconds running tests. Moving them to the PicosecCI runtime, which loads code once, took the suite from 635 to 102 seconds. Running every file in one process, with fresh state per file from a setup file, took it to 46 seconds.
+
+Only share a process between files when the tests don't leak state through globals, environment variables or a shared DOM. `examples/vitest-one-process/` shows the setup and the cases where it is unsafe.
+
+## 4. Install toolchains once per runner
+
+Downloading a compiler on every run costs a minute or more. On a self-hosted runner, install it into the runner's tool cache once, from an installer whose checksum you check, and reuse it. After the first run this step takes under a second.
+
+Recipe: `actions/rust-toolchain-cached/`.
+
+## 5. Build native code once per version, and check it every time
+
+A native add-on or binary that only changes when its source version changes should be built once and cached. Key the cache by everything that changes the output, at least the source commit and the compiler version. Record a sha256 when you build it and check it on every use, so the job fails when the cached file has changed. Our native build took 57 to 87 seconds to build the first time on each runner and nothing after that.
+
+Recipe: `actions/verified-build-cache/`.
+
+## 6. Split into parallel jobs behind one gate check
+
+Steps that don't depend on each other can run at the same time on separate runners. We split one job into two, one for checks and browser tests and one for typecheck and server tests, and added a small gate job that passes only when both pass. Branch protection then needs only the gate's name. A pull request run went from 5.4 minutes to 2.2 minutes, set by the longer job.
+
+Recipe: `examples/parallel-jobs-gate.yml`.
+
+## 7. Use more test workers where memory allows
+
+Test runners often default to a cautious number of workers. Raising one of our suites from two workers to four took it from 30 to 15 seconds. Check the memory peak after each change; three workers took our browser tests over their memory limit, so they stayed at two.
+
+## 8. Guard each step's memory
+
+When a step runs out of memory on a shared runner, the kernel can kill something else on the machine. Run each heavy step under a guard that records its peak memory, stops only that step when it passes a limit, and writes the peak into the job summary. The summary then tells you how much room each step has before you raise its workers.
+
+Recipe: `actions/memguard/`.
+
+## 9. Keep the typecheck incremental
+
+`tsc --incremental` with its build-info files kept between runs skips work for files that didn't change. On one machine it took our typecheck from 37 to 11 seconds. The cache lives on each runner, so every runner's first run is cold; with two runners, expect two slow runs before the gain shows.
+
+Recipe: `actions/tsc-incremental/`.
+
+## 10. Watch for runners that stop taking jobs
+
+A self-hosted runner can show as online and idle while its listener has stopped polling, and every job then waits. A small timer that reads the GitHub API every minute can spot a job that has waited five minutes while a matching runner sits idle, and log the restart command. It only reads, so it needs a read-only token.
+
+Recipe: `scripts/stall-check/`.
+
+## 11. Keep fork pull requests off self-hosted runners
+
+On a public repo, a pull request from a fork can run its own code in your workflow. On a self-hosted runner that code runs on your machine. Use GitHub-hosted runners for public repos, or require approval for every outside contributor's run and never give those runs secrets.
+
+## What didn't pay off
+
+We tried these and dropped them, so you can skip them or measure them on your own pipeline first.
+
+Vitest's module cache saved 2 to 4 seconds a suite, too little to keep. The test runner's transpile cache already survived between runs in the runner's home directory, so there was nothing to add. Swapping jsdom for happy-dom broke a test that checks network calls are refused. Sharing one process across the browser tests failed two tests because a mock and some auth state leaked between files, and saved under 3 seconds.
