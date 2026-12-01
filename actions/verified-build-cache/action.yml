@@ -21,6 +21,10 @@ inputs:
     description: When true, a cache hit copies the outputs back to their paths in working-directory.
     required: false
     default: "true"
+  manifest-sha256:
+    description: Optional. The sha256 of the entry's manifest, from an earlier run's manifest-sha256 output. When set, an entry whose manifest has another sha256 fails the job.
+    required: false
+    default: ""
 outputs:
   hit:
     description: true when the outputs came from the cache, false when this run built them.
@@ -28,6 +32,9 @@ outputs:
   path:
     description: The cache folder that holds the outputs, at the same relative paths.
     value: ${{ steps.cache.outputs.path }}
+  manifest-sha256:
+    description: The sha256 of the entry's manifest, which lists every file and folder with its mode and sha256.
+    value: ${{ steps.cache.outputs.manifest-sha256 }}
 runs:
   using: composite
   steps:
@@ -40,4 +47,5 @@ runs:
         VBC_BUILD: ${{ inputs.build }}
         VBC_OUTPUTS: ${{ inputs.outputs }}
         VBC_RESTORE: ${{ inputs.restore }}
+        VBC_MANIFEST_SHA256: ${{ inputs.manifest-sha256 }}
       run: exec bash "$GITHUB_ACTION_PATH/verified-build-cache.sh"
