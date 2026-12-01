@@ -99,8 +99,10 @@ else
   sed -n '1,200p' "$tmp/reference.out"
 fi
 if [ "$verdict" -ne 0 ] || [ "$ran_reference" = false ] || [ "$parity" = false ]; then
-  echo "---- native output"
-  sed -n '1,200p' "$tmp/native.out"
+  # Indented, so a tsc problem matcher (setup-node registers one) doesn't turn native lines into
+  # annotations. Only the output that decides the step, the reference's, should annotate the code.
+  echo "---- native output (indented)"
+  sed -n '1,200p' "$tmp/native.out" | sed 's/^/    /'
 fi
 
 {
