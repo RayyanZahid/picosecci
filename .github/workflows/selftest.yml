@@ -264,3 +264,36 @@ jobs:
           rc=0
           scripts/ab.sh -n 3 -w 0 'true' 'exit 4' || rc=$?
           test "$rc" = 1
+
+  runner-host:
+    name: runner-host pg-throwaway and job hook
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CI_PG_PORT: "55431"
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - name: shellcheck
+        run: shellcheck -S warning scripts/runner-host/install.sh scripts/runner-host/job-hook.sh scripts/runner-host/pg-throwaway
+      - name: pg-throwaway gives an empty database
+        run: |
+          url=$(scripts/runner-host/pg-throwaway start postgres test)
+          echo "$url"
+          test "$url" = "postgresql://postgres:x@127.0.0.1:55431/test"
+          psql "$url" -v ON_ERROR_STOP=1 -c 'create table leftover (id int)'
+      - name: a second start removes the first job's rows
+        run: |
+          url=$(scripts/runner-host/pg-throwaway start postgres test)
+          test "$(psql "$url" -tAc "select count(*) from pg_tables where tablename = 'leftover'")" = 0
+      - name: the job hook stops it and deletes its files
+        run: |
+          scripts/runner-host/job-hook.sh
+          test ! -e /dev/shm/pg-55431
+          if psql postgresql://postgres:x@127.0.0.1:55431/test -c 'select 1' 2>/dev/null; then exit 1; fi
+      - name: pg-throwaway refuses to run without a port
+        run: |
+          rc=0
+          env -u CI_PG_PORT scripts/runner-host/pg-throwaway start postgres test || rc=$?
+          test "$rc" != 0

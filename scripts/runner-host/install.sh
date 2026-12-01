@@ -1,0 +1,170 @@
+#!/usr/bin/env bash
+# Installs several GitHub Actions runners on one Linux machine as systemd services that share fixed limits.
+# Run as root on a systemd machine with nftables. Reads a runner registration token from stdin and never
+# prints it. Settings come from the environment:
+#
+#   RUNNER_URL      required, the org or repo URL, for example https://github.com/my-org
+#   RUNNER_LABELS   required, extra labels, for example my-ci
+#   RUNNERS         number of runners (default 4)
+#   CI_USER         the user the runners run as (default ci-runner); it gets no sudo and no login shell
+#   ROOT            where runners live (default /srv/ci-runners)
+#   CPU_QUOTA       CPU cap shared by all runners, as systemd CPUQuota (default 1600%, 16 cores)
+#   MEM_MAX         memory cap shared by all runners (default 16G)
+#   PG_PORT_BASE    runner N gets Postgres port PG_PORT_BASE+N (default 55430)
+#   HIDE_PATHS      space-separated paths the runners must not see, for example other services' data
+#
+# What you get:
+#   ci-runners.slice           one cap for all runners, with low CPU and IO weight so the machine's other work comes first
+#   ci-runners-nft.service     the CI user reaches the internet, its own Postgres ports and servers its own jobs
+#                              start; no private ranges, no tailnet, no other loopback service
+#   ci-runner@N.service        one sandboxed service per runner; systemd restarts it if it stops
+set -euo pipefail
+: "${RUNNER_URL:?set RUNNER_URL}" "${RUNNER_LABELS:?set RUNNER_LABELS}"
+RUNNERS=${RUNNERS:-4}
+CI_USER=${CI_USER:-ci-runner}
+ROOT=${ROOT:-/srv/ci-runners}
+CPU_QUOTA=${CPU_QUOTA:-1600%}
+MEM_MAX=${MEM_MAX:-16G}
+PG_PORT_BASE=${PG_PORT_BASE:-55430}
+HIDE_PATHS=${HIDE_PATHS:-}
+VER=2.338.2
+SHA=baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40
+HERE=$(cd "$(dirname "$0")" && pwd)
+read -r TOKEN
+[ -n "$TOKEN" ] || { echo "no registration token on stdin" >&2; exit 1; }
+
+# ---- user and helpers
+id "$CI_USER" >/dev/null 2>&1 || useradd --system --home-dir "$ROOT/home" --shell /usr/sbin/nologin --user-group "$CI_USER"
+install -d -o "$CI_USER" -g "$CI_USER" -m 750 "$ROOT" "$ROOT/home" "$ROOT/dist"
+install -d -o root -g "$CI_USER" -m 750 "$ROOT/bin"
+install -o root -g root -m 755 "$HERE/pg-throwaway" "$HERE/job-hook.sh" "$ROOT/bin/"
+
+# ---- runner package, checked against its published sha256
+pkg="$ROOT/dist/actions-runner-linux-x64-$VER.tar.gz"
+if [ ! -f "$pkg" ]; then
+  curl -fsSL -o "$pkg.part" "https://github.com/actions/runner/releases/download/v$VER/actions-runner-linux-x64-$VER.tar.gz"
+  echo "$SHA  $pkg.part" | sha256sum -c --quiet - || { rm -f "$pkg.part"; echo "runner package checksum mismatch" >&2; exit 1; }
+  mv "$pkg.part" "$pkg"
+fi
+
+# ---- one shared cap
+cat > /etc/systemd/system/ci-runners.slice <<EOF
+[Slice]
+CPUQuota=$CPU_QUOTA
+CPUWeight=20
+IOWeight=20
+MemoryMax=$MEM_MAX
+TasksMax=8192
+EOF
+
+# ---- egress fence for the CI user
+last=$((PG_PORT_BASE + RUNNERS))
+cat > /etc/ci-runners.nft <<EOF
+table inet ci_runners
+delete table inet ci_runners
+table inet ci_runners {
+  chain out {
+    type filter hook output priority 0; policy accept;
+    meta skuid != "$CI_USER" accept
+    # Replies on connections already allowed, including the job's Postgres answering its own client.
+    # Without this line the reject rules below drop those replies and the job hangs.
+    ct state established,related accept
+    oifname "lo" udp dport 53 accept
+    oifname "lo" tcp dport { 53, $((PG_PORT_BASE + 1))-$last } accept
+    # Other loopback traffic from the CI user is marked here and decided in the input chain, where the
+    # receiving socket is known. A socket inside the runner slice, such as a test's own server, is allowed.
+    oifname "lo" meta mark set 0x5c1 accept
+    ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16 } reject
+    ip6 daddr { fc00::/7, fe80::/10 } reject
+  }
+  chain in {
+    type filter hook input priority 0; policy accept;
+    iifname "lo" meta mark 0x5c1 socket cgroupv2 level 1 "ci-runners.slice" accept
+    iifname "lo" meta mark 0x5c1 reject
+  }
+}
+EOF
+cat > /etc/systemd/system/ci-runners-nft.service <<'EOF'
+[Unit]
+Description=Egress fence for the CI runner user
+# The fence names the slice's cgroup, which must exist when the rules load.
+Wants=ci-runners.slice
+After=ci-runners.slice
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/ci-runners.nft
+ExecStop=/usr/sbin/nft delete table inet ci_runners
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+# ---- one service per runner
+hide=""; for p in $HIDE_PATHS; do hide="$hide -$p"; done
+cat > /etc/systemd/system/ci-runner@.service <<EOF
+[Unit]
+Description=GitHub Actions runner %i
+After=network-online.target ci-runners-nft.service
+Wants=network-online.target
+Requires=ci-runners-nft.service
+
+[Service]
+Slice=ci-runners.slice
+User=$CI_USER
+Group=$CI_USER
+WorkingDirectory=$ROOT/runner-%i
+Environment=HOME=$ROOT/home
+ExecStart=$ROOT/runner-%i/run.sh
+Restart=always
+RestartSec=5
+KillSignal=SIGINT
+TimeoutStopSec=90
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=$ROOT
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictRealtime=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+InaccessiblePaths=-/etc/sudoers.d$hide
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable --now ci-runners-nft.service
+systemctl restart ci-runners-nft.service
+
+for i in $(seq 1 "$RUNNERS"); do
+  d=$ROOT/runner-$i
+  if [ ! -f "$d/.runner" ]; then
+    install -d -o "$CI_USER" -g "$CI_USER" -m 750 "$d"
+    sudo -u "$CI_USER" tar -xzf "$pkg" -C "$d"
+    (cd "$d" && sudo -u "$CI_USER" env HOME="$ROOT/home" ./config.sh --unattended --url "$RUNNER_URL" --token "$TOKEN" \
+       --name "$(hostname -s)-$i" --labels "$RUNNER_LABELS" --work _work --replace >/dev/null)
+  fi
+  # config.sh writes .env and .path from the environment it ran in. Jobs take their PATH from .path,
+  # so write both here, after config.sh.
+  printf 'CI_RUNNER_N=%s\nCI_PG_PORT=%s\nACTIONS_RUNNER_HOOK_JOB_STARTED=%s\nACTIONS_RUNNER_HOOK_JOB_COMPLETED=%s\nRUNNER_TOOL_CACHE=%s\nLANG=C.UTF-8\n' \
+    "$i" "$((PG_PORT_BASE + i))" "$ROOT/bin/job-hook.sh" "$ROOT/bin/job-hook.sh" "$d/_work/_tool" > "$d/.env"
+  printf '%s\n' "$ROOT/home/.cargo/bin:$ROOT/bin:/usr/local/bin:/usr/bin:/bin" > "$d/.path"
+  chown "$CI_USER:$CI_USER" "$d/.env" "$d/.path"
+  systemctl enable "ci-runner@$i.service" >/dev/null
+  systemctl restart "ci-runner@$i.service"
+done
+unset TOKEN
+sleep 5
+for i in $(seq 1 "$RUNNERS"); do printf 'runner %s: %s\n' "$i" "$(systemctl is-active "ci-runner@$i")"; done
