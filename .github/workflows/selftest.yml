@@ -232,6 +232,22 @@ jobs:
           test -s "$INFO"
           test "$ERROR" = failure
 
+      # ts-solution is a solution-style tsconfig, the layout Vite templates create: "files": [] and
+      # only "references", one of which (tsconfig.app.json) holds a type error.
+      - name: typecheck a solution tsconfig with an error in a referenced project
+        id: s1
+        continue-on-error: true
+        uses: ./actions/tsc-incremental
+        with:
+          working-directory: examples/fixtures/ts-solution
+          tsc: ../ts-project/node_modules/.bin/tsc
+      - name: the solution tsconfig passed without checking anything (issue 1, reproduced)
+        env:
+          SOLUTION: ${{ steps.s1.outcome }}
+        run: |
+          echo "solution=$SOLUTION"
+          test "$SOLUTION" = success
+
   node-modules:
     name: node-modules-cached
     runs-on: ubuntu-latest
