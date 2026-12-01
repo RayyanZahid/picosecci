@@ -232,6 +232,69 @@ jobs:
           test -s "$INFO"
           test "$ERROR" = failure
 
+  typecheck-native:
+    name: typecheck-native
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: examples/fixtures/ts-project
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: "22"
+      - run: npm ci --ignore-scripts
+      - name: fast, clean tree
+        id: f1
+        uses: ./actions/typecheck-native
+        with:
+          working-directory: examples/fixtures/ts-project
+      - name: parity, clean tree
+        id: p1
+        uses: ./actions/typecheck-native
+        with:
+          working-directory: examples/fixtures/ts-project
+          mode: parity
+      - name: add a type error
+        run: |
+          echo 'export const bad: number = "not a number";' >src/bad.ts
+      - name: fast with the error (must fail, reference decides)
+        id: f2
+        continue-on-error: true
+        uses: ./actions/typecheck-native
+        with:
+          working-directory: examples/fixtures/ts-project
+      - name: parity with the error (must fail)
+        id: p2
+        continue-on-error: true
+        uses: ./actions/typecheck-native
+        with:
+          working-directory: examples/fixtures/ts-project
+          mode: parity
+      - name: both compilers agreed on the clean tree and on the error
+        env:
+          F1_REF: ${{ steps.f1.outputs.reference-ran }}
+          P1: ${{ steps.p1.outputs.parity }}
+          F2: ${{ steps.f2.outcome }}
+          F2_REF: ${{ steps.f2.outputs.reference-ran }}
+          F2_PAR: ${{ steps.f2.outputs.parity }}
+          P2: ${{ steps.p2.outcome }}
+          P2_PAR: ${{ steps.p2.outputs.parity }}
+          N2: ${{ steps.p2.outputs.native-errors }}
+        run: |
+          echo "f1_ref=$F1_REF p1=$P1 f2=$F2 f2_ref=$F2_REF f2_par=$F2_PAR p2=$P2 p2_par=$P2_PAR n2=$N2"
+          test "$F1_REF" = false
+          test "$P1" = true
+          test "$F2" = failure
+          test "$F2_REF" = true
+          test "$F2_PAR" = true
+          test "$P2" = failure
+          test "$P2_PAR" = true
+          test "$N2" -ge 1
+
   scripts:
     name: stall-check and ab.sh
     runs-on: ubuntu-latest
@@ -243,7 +306,7 @@ jobs:
       - name: stall-check tests
         run: python3 -I scripts/stall-check/test_stall_check.py -v
       - name: shellcheck
-        run: shellcheck -S warning scripts/*.sh actions/verified-build-cache/verified-build-cache.sh
+        run: shellcheck -S warning scripts/*.sh actions/verified-build-cache/verified-build-cache.sh actions/typecheck-native/typecheck-native.sh
       - name: ab.sh names a clear difference
         run: |
           out=$(scripts/ab.sh -n 5 'sleep 0.05' 'sleep 0.4')

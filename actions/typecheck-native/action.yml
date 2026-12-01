@@ -1,0 +1,66 @@
+name: typecheck-native
+description: Typecheck with TypeScript's native compiler, with the project's own tsc as the reference. fast mode trusts a clean native run and lets tsc decide whenever the native compiler reports errors; parity mode runs both and compares their diagnostics.
+inputs:
+  mode:
+    description: fast (pull requests) or parity (pushes to the default branch).
+    required: false
+    default: fast
+  project:
+    description: The tsconfig file, relative to working-directory.
+    required: false
+    default: tsconfig.json
+  working-directory:
+    description: Where the compilers run.
+    required: false
+    default: .
+  package:
+    description: The native compiler's npm package at an exact version. TypeScript 7 ships it as typescript; the earlier previews were @typescript/native-preview (binary tsgo).
+    required: false
+    default: typescript@7.0.2
+  bin:
+    description: The binary in that package.
+    required: false
+    default: tsc
+  reference:
+    description: The command that runs the project's own tsc with --noEmit. --pretty false is added to it.
+    required: false
+    default: npx --no-install tsc --noEmit -p tsconfig.json
+  args:
+    description: Extra arguments for the native compiler.
+    required: false
+    default: ""
+  fail-on-mismatch:
+    description: true to fail a run in which the reference ran and the diagnostics differ.
+    required: false
+    default: "false"
+outputs:
+  native-seconds:
+    value: ${{ steps.run.outputs.native-seconds }}
+    description: How long the native compiler took.
+  native-errors:
+    value: ${{ steps.run.outputs.native-errors }}
+    description: How many distinct errors the native compiler reported.
+  reference-ran:
+    value: ${{ steps.run.outputs.reference-ran }}
+    description: true when the reference tsc ran.
+  reference-seconds:
+    value: ${{ steps.run.outputs.reference-seconds }}
+    description: How long the reference tsc took, when it ran.
+  parity:
+    value: ${{ steps.run.outputs.parity }}
+    description: true or false when both ran and their diagnostics matched or differed; unknown when only the native compiler ran.
+runs:
+  using: composite
+  steps:
+    - id: run
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        TN_MODE: ${{ inputs.mode }}
+        TN_PROJECT: ${{ inputs.project }}
+        TN_PACKAGE: ${{ inputs.package }}
+        TN_BIN: ${{ inputs.bin }}
+        TN_REFERENCE: ${{ inputs.reference }}
+        TN_ARGS: ${{ inputs.args }}
+        TN_FAIL_ON_MISMATCH: ${{ inputs.fail-on-mismatch }}
+      run: bash "$GITHUB_ACTION_PATH/typecheck-native.sh"
