@@ -180,6 +180,150 @@ class Stall(unittest.TestCase):
         self.assertIn("job=x_STALL_fake_1_", out[0][1])
 
 
+ORG = stall.Config("example-org", "", "fast-ci")
+
+
+def fake_org(runners, jobs_by_repo, repos=None):
+    """A fake GitHub for an org-wide check: jobs_by_repo maps a repository to its queued jobs."""
+    repos = repos if repos is not None else [{"name": r} for r in jobs_by_repo]
+    def get(path):
+        if path == ORG.runners_path():
+            return {"runners": runners}
+        if path == ORG.repos_path():
+            return repos
+        for name, jobs in jobs_by_repo.items():
+            if path == f"/repos/example-org/{name}/actions/runs?status=queued&per_page=100":
+                return {"workflow_runs": [{"id": 7}] if jobs else []}
+            if path.startswith(f"/repos/example-org/{name}/actions/runs?"):
+                return {"workflow_runs": []}
+            if path.startswith(f"/repos/example-org/{name}/actions/runs/7/jobs"):
+                return {"jobs": jobs}
+        raise AssertionError(path)
+    return get
+
+
+class EveryRepository(unittest.TestCase):
+    def test_an_empty_repo_watches_every_repository_and_names_the_one_waiting(self):
+        get = fake_org([runner()], {"quiet": [], "busy-repo": [job()]})
+        out, _ = play([(at, get) for at in range(0, 301, 60)], ORG)
+        self.assertEqual([at for at, _ in out], [300])
+        self.assertIn(" repo=busy-repo ", out[0][1])
+
+    def test_archived_repositories_are_skipped(self):
+        repos = [{"name": "old", "archived": True}, {"name": "live"}]
+        get = fake_org([runner()], {"live": []}, repos=repos)
+        self.assertEqual(play([(0, get)], ORG)[0], [])
+
+    def test_every_runner_busy_in_one_repository_reads_no_queue(self):
+        calls = []
+        def get(path):
+            calls.append(path)
+            return {"runners": [runner(busy=True)]}
+        play([(0, get)])
+        self.assertEqual(calls, [CFG.runners_path()])
+
+    def test_a_runner_busy_with_no_running_job_is_a_stall_across_the_org(self):
+        # GitHub handed the job to a frozen listener: the runner shows busy, the job stays queued.
+        get = fake_org([runner("runner-1", busy=True)], {"app": [job()]})
+        out, _ = play([(at, get) for at in range(0, 301, 60)], ORG)
+        self.assertEqual([at for at, _ in out], [300])
+        self.assertIn("runner=runner-1 busy_without_job_s=300", out[0][1])
+
+    def test_a_runner_running_a_job_is_busy_for_real(self):
+        running = job(name="build", status="in_progress")
+        running["runner_name"] = "runner-1"
+        get = fake_org([runner("runner-1", busy=True)], {"app": [job(), running]})
+        self.assertEqual(play([(at, get) for at in range(0, 901, 60)], ORG)[0], [])
+
+    def test_the_repo_scope_still_needs_a_repository(self):
+        with self.assertRaises(ValueError):
+            stall.Config("example-org", "", "fast-ci", scope="repo")
+
+
+def restarting(**kw):
+    return stall.Config("example-org", "example-repo", "fast-ci", unit="ci-runner@{n}.service",
+                        restart=True, restart_runners=r"runner-[0-9]+", **kw)
+
+
+class Restart(unittest.TestCase):
+    def play(self, cfg, ticks):
+        done, state, out = [], {}, []
+        def restart(unit):
+            done.append(unit)
+            return True, "rc=0"
+        for at, get in ticks:
+            state, lines = stall.check(cfg, T0 + at, state, get, restart)
+            out += [(at, line) for line in lines]
+        return out, done
+
+    def test_off_by_default(self):
+        self.assertFalse(CFG.restart)
+        out, done = self.play(CFG, [(at, fake([runner()], [job()])) for at in range(0, 601, 60)])
+        self.assertEqual(done, [])
+        self.assertFalse(any(line.startswith("RESTART") for _, line in out))
+
+    def test_a_stalled_runner_is_restarted_once_per_cooldown(self):
+        cfg = restarting()
+        out, done = self.play(cfg, [(at, fake([runner("runner-3")], [job()], cfg)) for at in range(0, 1201, 60)])
+        self.assertEqual(done, ["ci-runner@3.service", "ci-runner@3.service"])
+        self.assertEqual([(at, line.split()[0]) for at, line in out],
+                         [(300, "STALL"), (300, "RESTART"), (900, "RESTART")])
+        self.assertIn("runner=runner-3 unit=ci-runner@3.service rc=0", out[1][1])
+
+    def test_only_idle_runners_are_restarted(self):
+        cfg = restarting()
+        runners = [runner("runner-1", busy=True), runner("runner-2")]
+        _, done = self.play(cfg, [(at, fake(runners, [job()], cfg)) for at in range(0, 301, 60)])
+        self.assertEqual(done, ["ci-runner@2.service"])
+
+    def test_a_runner_outside_the_pattern_is_never_restarted(self):
+        cfg = restarting()
+        runners = [runner("someone-else-1"), runner("runner-1x")]
+        out, done = self.play(cfg, [(at, fake(runners, [job()], cfg)) for at in range(0, 601, 60)])
+        self.assertEqual(done, [])
+        self.assertEqual([line.split()[0] for _, line in out], ["STALL"])
+
+    def test_offline_runners_are_restarted_too(self):
+        cfg = restarting()
+        runners = [runner("runner-1", status="offline"), runner("runner-2", status="offline")]
+        _, done = self.play(cfg, [(at, fake(runners, [job()], cfg)) for at in range(0, 301, 60)])
+        self.assertEqual(done, ["ci-runner@1.service", "ci-runner@2.service"])
+
+    def test_a_failed_restart_says_so(self):
+        cfg = restarting()
+        state, lines = {}, []
+        for at in range(0, 301, 60):
+            state, lines = stall.check(cfg, T0 + at, state, fake([runner("runner-1")], [job()], cfg),
+                                       lambda unit: (False, "rc=5"))
+        self.assertEqual(lines[-1], "RESTART_FAILED runner=runner-1 unit=ci-runner@1.service rc=5")
+
+    def test_a_job_pinned_to_one_runner_only_counts_that_runner(self):
+        cfg = restarting()
+        pinned = job(labels=("self-hosted", "fast-ci", "only-2"))
+        busy_two = [runner("runner-1"), runner("runner-2", busy=True, labels=LABELS + ("only-2",))]
+        out, done = self.play(cfg, [(at, fake(busy_two, [pinned], cfg)) for at in range(0, 601, 60)])
+        self.assertEqual((out, done), ([], []))
+        idle_two = [runner("runner-1"), runner("runner-2", labels=LABELS + ("Only-2",))]
+        out, done = self.play(cfg, [(at, fake(idle_two, [pinned], cfg)) for at in range(0, 301, 60)])
+        self.assertEqual(done, ["ci-runner@2.service"])
+        self.assertIn("runner=runner-2 idle_s=300", out[0][1])
+
+    def test_idle_then_offline_keeps_one_clock(self):
+        cfg = restarting()
+        ticks = [(at, fake([runner("runner-4")], [job()], cfg)) for at in (0, 60)]
+        ticks += [(at, fake([runner("runner-4", status="offline")], [job()], cfg)) for at in range(120, 301, 60)]
+        out, done = self.play(cfg, ticks)
+        self.assertEqual([(at, line.split()[0]) for at, line in out], [(300, "OFFLINE"), (300, "RESTART")])
+        self.assertEqual(done, ["ci-runner@4.service"])
+
+    def test_restart_needs_a_runner_pattern(self):
+        with self.assertRaises(ValueError):
+            stall.Config.from_env({"STALL_ORG": "o", "STALL_REPO": "r", "STALL_LABEL": "l", "STALL_RESTART": "1"})
+
+    def test_the_real_restart_refuses_an_odd_unit_name(self):
+        self.assertEqual(stall.systemctl_restart("x; reboot"), (False, "bad_unit_name"))
+
+
 class Handler(BaseHTTPRequestHandler):
     seen = []
     token_seen = []
