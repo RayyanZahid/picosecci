@@ -18,7 +18,7 @@ Most of a pipeline's time usually sits in one or two steps. `gh run view <run-id
 
 Test runners that give each file its own runtime pay the start-up cost once per file. Our server tests spent 502 of 588 seconds loading code into a fresh copy of workerd, Cloudflare's runtime, and 67 seconds running tests. Moving them to the PicosecCI runtime, which loads code once, took the suite from 635 to 102 seconds. Running every file in one process, with fresh state per file from a setup file, took it to 46 seconds.
 
-Only share a process between files when the tests don't leak state through globals, environment variables or a shared DOM. `examples/vitest-one-process/` shows the setup and the cases where it is unsafe.
+Only share a process between files when the tests don't leak state through globals, environment variables or a shared DOM. `examples/vitest-one-process/` shows the setup and the cases where it is unsafe. When many files mock the same modules in different ways, `examples/vitest-fresh-modules/` keeps the shared workers and reloads your modules and mocks for each file, with no test changes. On one 445-file suite it passed every test but wasn't faster, and its README says why.
 
 ## 4. Install toolchains once per runner
 
