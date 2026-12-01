@@ -142,6 +142,19 @@ jobs:
           test "$CHANGED" = failure
           test "$ADDED" = failure
 
+  verified-build-cache-tamper:
+    name: verified-build-cache refuses a tampered entry
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - name: shellcheck
+        run: shellcheck -S warning actions/verified-build-cache/tamper-test.sh
+      - name: symlinks, hard links, special files and changed entries all fail and restore nothing
+        run: bash actions/verified-build-cache/tamper-test.sh
+
   memguard:
     runs-on: ubuntu-latest
     timeout-minutes: 15
