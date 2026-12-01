@@ -550,3 +550,117 @@ jobs:
           test "$(psql "$url" -tAc 'select 1')" = 1
           examples/ci-pg.sh stop
           test ! -e "$RUNNER_TEMP/ci-pg"
+
+  # Issue 4: the build runs in one job and the tests in another. Before the download the test job has no
+  # dist/, the test that needs it skips, and the tests still pass. The guard and the count check catch
+  # that. After the download every test runs.
+  split-build:
+    name: split layout, build job
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: examples/fixtures/split-tests
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: "22"
+      - run: npm run build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: split-dist
+          path: examples/fixtures/split-tests/dist
+          if-no-files-found: error
+          retention-days: 1
+
+  split-test:
+    name: split layout, test job
+    needs: split-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: examples/fixtures/split-tests
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: "22"
+
+      - name: tests without the build output (pass, with a skip)
+        id: broken-tests
+        run: node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=broken.xml test/*.test.mjs
+      - name: guard without the build output (must fail)
+        id: broken-guard
+        continue-on-error: true
+        run: test -s dist/index.html || { echo "::error::build output dist/index.html is missing"; exit 1; }
+      - name: count check without the build output (must fail)
+        id: broken-counts
+        continue-on-error: true
+        run: python3 -I ../../../scripts/test-counts.py --min-passed 3 --max-skipped 0 broken.xml
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: split-dist
+          path: examples/fixtures/split-tests/dist
+      - name: guard
+        id: fixed-guard
+        run: test -s dist/index.html || { echo "::error::build output dist/index.html is missing"; exit 1; }
+      - name: tests
+        run: node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=fixed.xml test/*.test.mjs
+      - name: count check
+        id: fixed-counts
+        run: python3 -I ../../../scripts/test-counts.py --min-passed 3 --max-skipped 0 fixed.xml
+
+      - name: the broken layout was caught and the fixed one ran every test
+        env:
+          TESTS: ${{ steps.broken-tests.outcome }}
+          GUARD: ${{ steps.broken-guard.outcome }}
+          COUNTS: ${{ steps.broken-counts.outcome }}
+          B_PASSED: ${{ steps.broken-counts.outputs.passed }}
+          B_SKIPPED: ${{ steps.broken-counts.outputs.skipped }}
+          F_PASSED: ${{ steps.fixed-counts.outputs.passed }}
+          F_SKIPPED: ${{ steps.fixed-counts.outputs.skipped }}
+        run: |
+          echo "broken: tests=$TESTS guard=$GUARD counts=$COUNTS passed=$B_PASSED skipped=$B_SKIPPED"
+          echo "fixed: passed=$F_PASSED skipped=$F_SKIPPED"
+          test "$TESTS" = success
+          test "$GUARD" = failure
+          test "$COUNTS" = failure
+          test "$B_PASSED" = 2
+          test "$B_SKIPPED" = 1
+          test "$F_PASSED" = 3
+          test "$F_SKIPPED" = 0
+
+  test-counts:
+    name: test-counts.py
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - name: limits, failures and unreadable reports
+        run: |
+          set -u
+          cd "$RUNNER_TEMP"
+          cat >r.xml <<'XML'
+          <testsuites><testsuite name="s">
+            <testcase name="a"/><testcase name="b"/>
+            <testcase name="c"><skipped/></testcase>
+          </testsuite></testsuites>
+          XML
+          cat >f.xml <<'XML'
+          <testsuites><testcase name="d"><failure message="no"/></testcase></testsuites>
+          XML
+          t="$GITHUB_WORKSPACE/scripts/test-counts.py"
+          python3 -I "$t" --min-passed 2 --max-skipped 1 r.xml
+          rc=0; python3 -I "$t" --min-passed 2 --max-skipped 0 r.xml || rc=$?; test "$rc" = 1
+          rc=0; python3 -I "$t" --min-passed 3 --max-skipped 1 r.xml || rc=$?; test "$rc" = 1
+          rc=0; python3 -I "$t" --min-passed 2 --max-skipped 1 r.xml f.xml || rc=$?; test "$rc" = 1
+          rc=0; python3 -I "$t" missing.xml || rc=$?; test "$rc" = 2
