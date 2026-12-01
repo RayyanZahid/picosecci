@@ -216,7 +216,10 @@ for i in $(seq 1 "$RUNNERS"); do
   if [ ! -f "$d/.runner" ]; then
     install -d -o "$CI_USER" -g "$CI_USER" -m 750 "$d"
     sudo -u "$CI_USER" tar -xzf "$pkg" -C "$d"
-    (cd "$d" && sudo -u "$CI_USER" env HOME="$ROOT/home" ./config.sh --unattended --url "$RUNNER_URL" --token "$TOKEN" \
+    # The token goes in through the environment. On the command line (--token) any local user could read
+    # it from /proc for as long as config.sh runs; a process environment is readable only by its owner and root.
+    (cd "$d" && ACTIONS_RUNNER_INPUT_TOKEN="$TOKEN" runuser -u "$CI_USER" -w ACTIONS_RUNNER_INPUT_TOKEN -- \
+       env HOME="$ROOT/home" ./config.sh --unattended --url "$RUNNER_URL" \
        --name "$(hostname -s)-$i" --labels "$RUNNER_LABELS" --work _work --replace >/dev/null)
   fi
   # config.sh writes .env and .path from the environment it ran in. Jobs take their PATH from .path,
