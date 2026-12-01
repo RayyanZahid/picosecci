@@ -15,6 +15,10 @@
 #   FENCE_MARK      packet mark for the fence (default 0x5c00 plus the CI user's uid modulo 256); each
 #                   fence on one machine needs its own
 #
+# One install of this script per machine. Its table, files, slice and units have fixed names, so running it
+# again updates that install. It refuses to run when that install belongs to another CI_USER. Another
+# tool's fence can share the machine as long as it uses a different packet mark.
+#
 # What you get:
 #   ci-runners.slice           one cap for all runners, with low CPU and IO weight so the machine's other work comes first
 #   ci-runners-anchor.service  one sleeping process that keeps the slice's cgroup in place for the fence
@@ -42,9 +46,16 @@ read -r TOKEN
 
 # ---- user and helpers
 id "$CI_USER" >/dev/null 2>&1 || useradd --system --home-dir "$ROOT/home" --shell /usr/sbin/nologin --user-group "$CI_USER"
-[ -n "$FENCE_MARK" ] || FENCE_MARK=$(printf '0x%x' $((0x5c00 + $(id -u "$CI_USER") % 256)))
-others=$(nft list ruleset 2>/dev/null | awk '/^table inet ci_runners /{skip=1} !skip{print} skip&&/^}/{skip=0}')
-if printf '%s\n' "$others" | grep -qiE "mark (set )?0x0*${FENCE_MARK#0x}( |$)"; then
+if [ -f /etc/systemd/system/ci-runner@.service ] && ! grep -qx "User=$CI_USER" /etc/systemd/system/ci-runner@.service; then
+  echo "this machine already has an install for another CI user; one install per machine" >&2; exit 1
+fi
+[ -n "$FENCE_MARK" ] || FENCE_MARK=$((0x5c00 + $(id -u "$CI_USER") % 256))
+# Accept decimal or hex in any case, and compare in the form nft prints.
+FENCE_MARK=$(printf '0x%x' "$((FENCE_MARK))")
+[ $((FENCE_MARK)) -gt 0 ] && [ $((FENCE_MARK)) -lt $((0x10000)) ] || { echo "FENCE_MARK must be between 1 and 0xffff" >&2; exit 1; }
+ruleset=$(nft list ruleset) || { echo "could not read the nftables ruleset" >&2; exit 1; }
+others=$(awk '/^table inet ci_runners /{skip=1} !skip{print} skip&&/^}/{skip=0}' <<<"$ruleset")
+if grep -qiE "mark (set )?0x0*${FENCE_MARK#0x}( |$)" <<<"$others"; then
   echo "another nftables table already uses mark $FENCE_MARK; set FENCE_MARK to a free one" >&2; exit 1
 fi
 install -d -o "$CI_USER" -g "$CI_USER" -m 750 "$ROOT" "$ROOT/home" "$ROOT/dist"
@@ -131,12 +142,15 @@ Description=Egress fence for the CI runner user
 BindsTo=ci-runners-anchor.service
 PartOf=ci-runners-anchor.service
 After=ci-runners-anchor.service
+# nftables.service flushes the whole ruleset when it starts or reloads. Load after it, and reload with it.
+After=nftables.service
+PartOf=nftables.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/sbin/nft -f /etc/ci-runners.nft
-ExecStop=/usr/sbin/nft delete table inet ci_runners
+ExecStop=-/usr/sbin/nft delete table inet ci_runners
 
 [Install]
 WantedBy=multi-user.target

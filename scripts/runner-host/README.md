@@ -61,7 +61,9 @@ The first version of this installer could not load its fence on a fresh machine.
 
 The installer now runs `ci-runners-anchor.service`, which is one sleeping process in the slice. It makes the cgroup exist before the fence loads. nft resolves the cgroup to its id when the rules load, and the anchor keeps that id valid while runners restart. The fence reloads whenever the anchor restarts. Without an anchor, a fence that loaded fine can fail after a reboot.
 
-Two fences on one machine must use different packet marks. Every nftables table sees every packet, and an accept in one table doesn't stop another table's reject. When a second install reused the first one's mark, each fence rejected the other's marked loopback packets, so both runner groups lost access to their own test servers. The mark is now `FENCE_MARK`, by default derived from the CI user's uid, and the installer refuses a mark another table already uses.
+Two fences on one machine must use different packet marks. Every nftables table sees every packet, and an accept in one table doesn't stop another table's reject. When a second install reused the first one's mark, each fence rejected the other's marked loopback packets, so both runner groups lost access to their own test servers. The mark is now `FENCE_MARK`, by default derived from the CI user's uid, and the installer refuses a mark another table already uses. Run one install of this script per machine, because its table, slice and unit names are fixed. The mark keeps it apart from other tools' fences.
+
+Ubuntu's `nftables.service` starts with `flush ruleset`, which deletes every table, this fence included. The fence loads after that service and reloads whenever it restarts, and the runners stop while the fence is down.
 
 Our first timing run reused one Postgres across runs. A test that checks a requeued task runs again failed on the second run, because the first run's rows were still there. Give every job its own database.
 
