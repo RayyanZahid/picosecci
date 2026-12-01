@@ -232,6 +232,114 @@ jobs:
           test -s "$INFO"
           test "$ERROR" = failure
 
+  node-modules:
+    name: node-modules-cached
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: examples/fixtures/ts-project
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: "22"
+      - name: restore (cold, installs)
+        id: r1
+        uses: ./actions/node-modules-cached
+        with:
+          mode: restore
+          install: npm ci --ignore-scripts
+          key-files: package-lock.json package.json
+          working-directory: examples/fixtures/ts-project
+      - name: save
+        id: s1
+        uses: ./actions/node-modules-cached
+        with:
+          mode: save
+          install: npm ci --ignore-scripts
+          key-files: package-lock.json package.json
+          working-directory: examples/fixtures/ts-project
+      - name: node_modules left the checkout
+        run: test ! -e node_modules
+      - name: restore (warm, no install)
+        id: r2
+        uses: ./actions/node-modules-cached
+        with:
+          mode: restore
+          install: npm ci --ignore-scripts
+          key-files: package-lock.json package.json
+          working-directory: examples/fixtures/ts-project
+      - name: the restored node_modules works
+        run: npx --no-install tsc --version
+      - name: save again
+        uses: ./actions/node-modules-cached
+        with:
+          mode: save
+          install: npm ci --ignore-scripts
+          key-files: package-lock.json package.json
+          working-directory: examples/fixtures/ts-project
+      - name: damage the cache entry (remove its marker, as a killed install would leave it)
+        run: find "$RUNNER_TOOL_CACHE/picosecci-node-modules" -name .picosecci-node-modules -delete
+      - name: restore the damaged entry (must install)
+        id: r3
+        uses: ./actions/node-modules-cached
+        with:
+          mode: restore
+          install: npm ci --ignore-scripts
+          key-files: package-lock.json package.json
+          working-directory: examples/fixtures/ts-project
+      - name: save after the reinstall
+        uses: ./actions/node-modules-cached
+        with:
+          mode: save
+          install: npm ci --ignore-scripts
+          key-files: package-lock.json package.json
+          working-directory: examples/fixtures/ts-project
+      - name: change package.json
+        run: |
+          sed -i 's/"private": true,/"private": true, "description": "changed",/' package.json
+      - name: restore with the changed package.json (must install)
+        id: r4
+        uses: ./actions/node-modules-cached
+        with:
+          mode: restore
+          install: npm ci --ignore-scripts
+          key-files: package-lock.json package.json
+          working-directory: examples/fixtures/ts-project
+      - name: change package.json again during the job
+        run: |
+          sed -i 's/"description": "changed"/"description": "changed twice"/' package.json
+      - name: save after the change (must refuse)
+        id: s5
+        uses: ./actions/node-modules-cached
+        with:
+          mode: save
+          install: npm ci --ignore-scripts
+          key-files: package-lock.json package.json
+          working-directory: examples/fixtures/ts-project
+      - name: cold, warm, damaged, changed, refused
+        env:
+          R1: ${{ steps.r1.outputs.hit }}
+          S1: ${{ steps.s1.outputs.saved }}
+          R2: ${{ steps.r2.outputs.hit }}
+          R3: ${{ steps.r3.outputs.hit }}
+          R4: ${{ steps.r4.outputs.hit }}
+          K2: ${{ steps.r2.outputs.key }}
+          K4: ${{ steps.r4.outputs.key }}
+          S5: ${{ steps.s5.outputs.saved }}
+        run: |
+          echo "r1=$R1 s1=$S1 r2=$R2 r3=$R3 r4=$R4 s5=$S5"
+          test "$R1" = false
+          test "$S1" = true
+          test "$R2" = true
+          test "$R3" = false
+          test "$R4" = false
+          test "$K2" != "$K4"
+          test "$S5" = false
+
   scripts:
     name: stall-check and ab.sh
     runs-on: ubuntu-latest
@@ -243,7 +351,7 @@ jobs:
       - name: stall-check tests
         run: python3 -I scripts/stall-check/test_stall_check.py -v
       - name: shellcheck
-        run: shellcheck -S warning scripts/*.sh actions/verified-build-cache/verified-build-cache.sh
+        run: shellcheck -S warning scripts/*.sh actions/verified-build-cache/verified-build-cache.sh actions/node-modules-cached/node-modules-cached.sh
       - name: ab.sh names a clear difference
         run: |
           out=$(scripts/ab.sh -n 5 'sleep 0.05' 'sleep 0.4')
