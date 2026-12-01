@@ -1,0 +1,49 @@
+name: node-modules-cached
+description: Keep node_modules on a self-hosted runner between jobs, keyed to the lockfile and toolchain, so a job with unchanged dependencies skips the install. Run once with mode restore before the job's work and once with mode save as its last step.
+inputs:
+  mode:
+    description: restore (before the job's work) or save (the job's last step, with if always()).
+    required: true
+  install:
+    description: The install command, run only when no complete node_modules matches the key.
+    required: false
+    default: pnpm install --frozen-lockfile
+  key-files:
+    description: Files whose contents decide node_modules, separated by spaces, relative to working-directory. List every package.json in a workspace.
+    required: false
+    default: pnpm-lock.yaml package.json pnpm-workspace.yaml .npmrc
+  extra:
+    description: Any other text to put in the key, such as a patches folder's hash.
+    required: false
+    default: ""
+  keep:
+    description: How many cache entries to keep for this project.
+    required: false
+    default: "2"
+  working-directory:
+    description: The project folder that holds node_modules.
+    required: false
+    default: .
+outputs:
+  hit:
+    description: true when a complete cached node_modules was used and the install was skipped (restore).
+    value: ${{ steps.run.outputs.hit }}
+  key:
+    description: The cache key (restore).
+    value: ${{ steps.run.outputs.key }}
+  saved:
+    description: true when node_modules went back into the cache (save).
+    value: ${{ steps.run.outputs.saved }}
+runs:
+  using: composite
+  steps:
+    - id: run
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        NMC_INSTALL: ${{ inputs.install }}
+        NMC_KEY_FILES: ${{ inputs.key-files }}
+        NMC_EXTRA: ${{ inputs.extra }}
+        NMC_KEEP: ${{ inputs.keep }}
+        NMC_MODE: ${{ inputs.mode }}
+      run: bash "$GITHUB_ACTION_PATH/node-modules-cached.sh" "$NMC_MODE"
