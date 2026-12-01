@@ -66,7 +66,9 @@ On a public repo, a pull request from a fork can run its own code in your workfl
 
 ## 12. Run several runners on one machine as services
 
-One self-hosted runner takes one job at a time, so a single runner makes pull requests wait in line. Register several runners on the machine, each as a systemd service that restarts itself, and put them all in one slice with a shared CPU and memory cap. Run them as a user with no sudo, behind a firewall rule that lets that user reach the internet and nothing on the machine or its private network. A Rust gate with Postgres tests went from about 380 seconds on GitHub-hosted runners to about 60 seconds this way, because its build output stays on the runner.
+One self-hosted runner takes one job at a time, so a single runner makes pull requests wait in line. Register several runners on the machine, each as a systemd service that restarts itself, and put them all in one slice with a shared CPU and memory cap. Run them as a user with no sudo, behind a firewall rule that lets that user reach the internet and nothing on the machine or its private network. We moved three kinds of jobs onto one older server with many cores. A Rust gate with Postgres tests went from about 6 minutes on GitHub-hosted runners to 54 to 62 seconds once each runner was warm, because its build output stays on the runner. A Python suite with a native Rust extension went from 121 seconds to 70 to 104 seconds. Bun and Python test jobs went from 24 to 40 seconds to 13 to 28 seconds. A TypeScript build got slower, from 25 to 27 seconds to 40 to 47, because it runs mostly on one thread and each of the server's cores is slower.
+
+Each runner keeps its own caches, so with N runners expect N cold runs before the warm time shows.
 
 Recipe: `scripts/runner-host/`.
 
@@ -74,7 +76,15 @@ Recipe: `scripts/runner-host/`.
 
 A database shared between jobs keeps the last job's rows, and tests that count or requeue rows then fail on the second run. On GitHub-hosted runners a `services:` container gives each job a fresh one. On a self-hosted machine without Docker, start a throwaway Postgres in shared memory on a port that belongs to the runner, and delete it in a job hook before and after every job. It starts in about a second.
 
-Recipe: `scripts/runner-host/pg-throwaway`.
+Recipe: `scripts/runner-host/pg-throwaway`, or `examples/ci-pg.sh` for a job that must also run on GitHub-hosted runners.
+
+## 14. Keep one switch that sends jobs back to GitHub
+
+Your own runners will be down or busy some day, and editing every workflow then is slow. Read each job's runner list from a repository variable, with your own runners as the default: `runs-on: ${{ fromJSON(vars.CI_RUNNER || '["self-hosted","my-ci"]') }}`. Setting `CI_RUNNER` to `"ubuntu-24.04"`, quotes included, moves the jobs to GitHub, and deleting it brings them back. On GitHub's Free plan, organization variables don't reach private repositories' jobs, so set it on each repository; on a Team plan one organization variable works.
+
+The switch only works when every step runs on both kinds of runner. Start Postgres with `examples/ci-pg.sh`, and put `if: runner.environment == 'self-hosted'` on steps that only make sense on your own runners, such as keeping build output in the tool cache. Flip the switch once to check before you need it.
+
+Recipe: the workflow section of `scripts/runner-host/README.md`.
 
 ## What didn't pay off
 
