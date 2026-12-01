@@ -10,6 +10,8 @@
 #   ROOT            where runners live (default /srv/ci-runners)
 #   CPU_QUOTA       CPU cap shared by all runners, as systemd CPUQuota (default 1600%, 16 cores)
 #   MEM_MAX         memory cap shared by all runners (default 16G)
+#   SHM_SIZE        size of each runner's own /dev/shm, which holds its Postgres (default 4G); it counts
+#                   against MEM_MAX while in use
 #   PG_PORT_BASE    runner N gets Postgres port PG_PORT_BASE+N (default 55430)
 #   HIDE_PATHS      space-separated paths the runners must not see, for example other services' data
 #   FENCE_MARK      packet mark for the fence (default 0x5c00 plus the CI user's uid modulo 256); each
@@ -32,6 +34,7 @@ CI_USER=${CI_USER:-ci-runner}
 ROOT=${ROOT:-/srv/ci-runners}
 CPU_QUOTA=${CPU_QUOTA:-1600%}
 MEM_MAX=${MEM_MAX:-16G}
+SHM_SIZE=${SHM_SIZE:-4G}
 PG_PORT_BASE=${PG_PORT_BASE:-55430}
 HIDE_PATHS=${HIDE_PATHS:-}
 # The packet mark the fence uses to pass a job's loopback traffic to its own servers. Every nftables
@@ -45,10 +48,11 @@ read -r TOKEN
 [ -n "$TOKEN" ] || { echo "no registration token on stdin" >&2; exit 1; }
 
 # ---- user and helpers
-id "$CI_USER" >/dev/null 2>&1 || useradd --system --home-dir "$ROOT/home" --shell /usr/sbin/nologin --user-group "$CI_USER"
+# Check for another install first, so a refused run leaves no new user behind.
 if [ -f /etc/systemd/system/ci-runner@.service ] && ! grep -qx "User=$CI_USER" /etc/systemd/system/ci-runner@.service; then
   echo "this machine already has an install for another CI user; one install per machine" >&2; exit 1
 fi
+id "$CI_USER" >/dev/null 2>&1 || useradd --system --home-dir "$ROOT/home" --shell /usr/sbin/nologin --user-group "$CI_USER"
 [ -n "$FENCE_MARK" ] || FENCE_MARK=$((0x5c00 + $(id -u "$CI_USER") % 256))
 # Accept decimal or hex in any case, and compare in the form nft prints.
 FENCE_MARK=$(printf '0x%x' "$((FENCE_MARK))")
@@ -182,6 +186,9 @@ ReadWritePaths=$ROOT
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
+# PrivateDevices still shares the machine's /dev/shm, so every runner would see every other runner's
+# Postgres files. Each runner gets its own, and one job's cleanup can't reach another job's database.
+TemporaryFileSystem=/dev/shm:size=$SHM_SIZE,mode=1777
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
