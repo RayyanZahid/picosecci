@@ -10,6 +10,7 @@ Each recipe has its source here and runs on any Linux runner.
 - [ ] Verified build cache, in `actions/verified-build-cache`. Builds an artifact once per cache key into the tool cache, writes a sha256 record beside it, and checks that record on every later use. A changed file fails the job.
 - [ ] Memory guard per step, in `actions/memguard`. Runs one command, reads its peak memory, stops only that command when it passes a limit you set, and writes the peak to the job summary.
 - [ ] Incremental typecheck, in `actions/tsc-incremental`. Runs `tsc --noEmit --incremental` with the build-info files kept in the tool cache. Each runner's first run is cold.
+- [ ] Native typecheck, in `actions/typecheck-native`. Runs TypeScript 7's native compiler with the project's own `tsc` as the reference: fast mode lets `tsc` decide whenever the native compiler reports errors, and parity mode runs both and compares their diagnostics.
 - [ ] Parallel jobs behind one gate, in `examples/parallel-jobs-gate.yml`. Two or more jobs run side by side, and a gate job passes only when all of them pass, so branch protection needs one check name.
 - [ ] One test process for many files, in `examples/vitest-one-process/`. A vitest config with `isolate: false` and a setup file that resets state for each file, with the cases where this is unsafe.
 - [ ] Shared workers with fresh modules and mocks for each file, in `examples/vitest-fresh-modules/`. A setup file that does vitest's per-file resets itself under `isolate: false`, with the measured result and the cases where this is unsafe.
