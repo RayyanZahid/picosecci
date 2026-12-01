@@ -56,6 +56,8 @@ Recipe: `actions/memguard/`.
 
 Recipe: `actions/tsc-incremental/`.
 
+TypeScript 7's native compiler goes further. On one app it took the typecheck step from 14 to 19 seconds of incremental `tsc` to 5 to 8 seconds. It can disagree with `tsc`, so `actions/typecheck-native/` keeps `tsc` as the reference and compares the two before you rely on it.
+
 ## 10. Watch for runners that stop taking jobs
 
 A self-hosted runner can show as online and idle while its listener has stopped polling, and every job then waits. A small timer that reads the GitHub API every minute can spot a job that has waited five minutes while a matching runner sits idle, and log the restart command. It only reads, so it needs a read-only token.
