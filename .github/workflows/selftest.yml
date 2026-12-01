@@ -185,6 +185,51 @@ jobs:
           OVER: ${{ steps.over.outcome }}
         run: test "$OVER" = failure
 
+  memguard-repro:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - name: "repro #3: forced cgroup, leader exits first, falls back to session silently"
+        run: |
+          set -u
+          rc=0
+          out=$(MEMGUARD_METHOD=cgroup MEMGUARD_LIMIT_MB=200 scripts/memguard.sh orphan2 \
+            bash -c '(sleep 2; exec python3 -c "x=bytearray(500<<20); import time; time.sleep(20)") & exit 0' 2>&1) || rc=$?
+          echo "$out"; echo "rc=$rc"
+          test "$rc" = 0
+          echo "$out" | grep -F '(session, limit 200 MiB)'
+          sleep 3
+          pgrep -af 'bytearray.500<<20'
+      - name: "repro #3: forced cgroup with no user manager"
+        run: |
+          set -u
+          rc=0
+          env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR=/nonexistent MEMGUARD_METHOD=cgroup \
+            scripts/memguard.sh nobus bash -c 'echo ran' || rc=$?
+          echo "rc=$rc"
+      - name: "repro #2: a setsid child is not counted"
+        run: |
+          set -u
+          rc=0
+          out=$(MEMGUARD_METHOD=session MEMGUARD_LIMIT_MB=200 scripts/memguard.sh escape \
+            bash -c 'setsid python3 -c "x=bytearray(400<<20); import time; time.sleep(20)" & sleep 6' 2>&1) || rc=$?
+          echo "$out"; echo "rc=$rc"
+          test "$rc" = 0
+          echo "$out" | grep -F 'peaked at 0 MiB'
+          pgrep -af 'bytearray.400<<20'
+      - name: "repro #2: session sample time on a loaded runner"
+        run: |
+          set -u
+          for i in $(seq 600); do sleep 90 >/dev/null 2>&1 & done
+          for i in $(seq "$(nproc)"); do timeout 60 sh -c 'while :; do :; done' >/dev/null 2>&1 & done
+          sleep 1
+          echo "processes: $(ls -d /proc/[0-9]* | wc -l), cpus: $(nproc)"
+          sed -n '/^session_kb()/,/^}/p' scripts/memguard.sh >/tmp/skb.sh
+          bash -c '. /tmp/skb.sh; tot=0; max=0; for i in $(seq 10); do s=$(date +%s%N); session_kb $$ >/dev/null; d=$(( ($(date +%s%N)-s)/1000000 )); tot=$((tot+d)); [ $d -gt $max ] && max=$d; done; echo "old session_kb: mean $((tot/10)) ms, max $max ms over 10 samples"'
+
   tsc:
     name: tsc-incremental
     runs-on: ubuntu-latest
