@@ -168,6 +168,8 @@ Running `install.sh` again on a machine with the old shared HOME moves each runn
 
 A self-hosted runner keeps its workspace between jobs, including the repository's `.git` folder. A job that runs `git worktree add` must run `git worktree prune` first, or the second run on that runner fails because the worktree from the first run is still registered.
 
+Tools that start one worker per CPU count every CPU on the machine, because Node's `os.availableParallelism()` and `nproc` ignore the slice's `CPU_QUOTA`. On an 88-core machine with a 24-CPU slice, vitest started 87 workers and six tests hit their 5-second timeout. A Next.js build there collected page data with 87 workers and took about 10 minutes on that step. Set the worker count from the quota with [`scripts/cpu-quota.sh`](../cpu-quota.sh). With vitest at `--maxWorkers=20` the timeouts stopped. For Next.js, set `experimental.cpus` in `next.config` from the same number.
+
 Each runner keeps its own build caches, so the first run on each of N runners is cold. Expect N slow runs before the warm time shows. Our Rust gate took 115 to 120 seconds cold and 54 seconds warm, against about 6 minutes on GitHub-hosted runners.
 
 Our first timing run reused one Postgres across runs. A test that checks a requeued task runs again failed on the second run, because the first run's rows were still there. Give every job its own database.

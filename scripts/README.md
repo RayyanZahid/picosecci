@@ -13,4 +13,11 @@ scripts/ab.sh -n 5 --dir-a ../old-checkout --dir-b . 'npm run build' 'npm run bu
 
 It exits 0 for a clear result, 3 when there is no clear difference, and 1 when a command fails. The spread is the larger of the two sides' ranges (slowest round minus fastest). That test is strict on purpose, and more rounds or a quieter machine narrow it. Run it on the machine whose speed you care about, with nothing else heavy running.
 
+`cpu-quota.sh` prints how many CPUs the current process may use. It takes the smallest cgroup v2 CPU quota from the process's own cgroup up to the root, or `nproc` when that is smaller. `--minus N` takes N off and never goes below 1. Use it to set a test runner's or build tool's worker count on a runner in a capped slice. Those tools count the CPUs they can see, which there is the whole machine.
+
+```bash
+npx vitest run --maxWorkers="$(scripts/cpu-quota.sh --minus 4)"
+npx jest --maxWorkers="$(scripts/cpu-quota.sh)"
+```
+
 `stall-check/` watches self-hosted runners for jobs that wait while a runner sits idle. See [its README](stall-check/README.md).
