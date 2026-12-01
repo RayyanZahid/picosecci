@@ -232,6 +232,55 @@ jobs:
           test -s "$INFO"
           test "$ERROR" = failure
 
+      # ts-solution is a solution-style tsconfig, the layout Vite templates create: "files": [] and
+      # only "references", one of which (tsconfig.app.json) holds a type error.
+      - name: typecheck a solution tsconfig with an error in a referenced project
+        id: s1
+        continue-on-error: true
+        uses: ./actions/tsc-incremental
+        with:
+          working-directory: examples/fixtures/ts-solution
+          tsc: ../ts-project/node_modules/.bin/tsc
+      - name: typecheck a clean solution tsconfig (cold)
+        id: s2
+        uses: ./actions/tsc-incremental
+        with:
+          working-directory: examples/fixtures/ts-solution
+          project: tsconfig.clean.json
+          tsc: ../ts-project/node_modules/.bin/tsc
+      - name: typecheck a clean solution tsconfig (warm)
+        id: s3
+        uses: ./actions/tsc-incremental
+        with:
+          working-directory: examples/fixtures/ts-solution
+          project: tsconfig.clean.json
+          tsc: ../ts-project/node_modules/.bin/tsc
+      - name: typecheck a tsconfig with no input files (must fail)
+        id: s4
+        continue-on-error: true
+        uses: ./actions/tsc-incremental
+        with:
+          working-directory: examples/fixtures/ts-solution
+          project: tsconfig.empty.json
+          tsc: ../ts-project/node_modules/.bin/tsc
+      - name: the solution's error was caught, the clean one passed cold then warm, and no files failed
+        env:
+          ERROR: ${{ steps.s1.outcome }}
+          ERROR_INFO: ${{ steps.s1.outputs.tsbuildinfo }}
+          CLEAN: ${{ steps.s2.outcome }}
+          FIRST: ${{ steps.s2.outputs.warm }}
+          SECOND: ${{ steps.s3.outputs.warm }}
+          EMPTY: ${{ steps.s4.outcome }}
+        run: |
+          echo "error=$ERROR clean=$CLEAN first=$FIRST second=$SECOND empty=$EMPTY"
+          echo "$ERROR_INFO"
+          test "$ERROR" = failure
+          test "$(grep -c tsbuildinfo <<<"$ERROR_INFO")" = 2
+          test "$CLEAN" = success
+          test "$FIRST" = false
+          test "$SECOND" = true
+          test "$EMPTY" = failure
+
   node-modules:
     name: node-modules-cached
     runs-on: ubuntu-latest
