@@ -57,7 +57,12 @@ runs:
           [ -f "$project" ] || { echo "::error::no tsconfig at $PWD/$project"; rc=1; return; }
           [ "$depth" -lt 8 ] || { echo "::error::$project: references nest more than 8 deep"; rc=1; return; }
           local config
-          config=$($TSCI_TSC --showConfig -p "$project") || { echo "::error::tsc --showConfig -p $project failed"; rc=1; return; }
+          config=$($TSCI_TSC --showConfig -p "$project") || {
+            printf '%s\n' "$config"
+            echo "::error::tsc --showConfig -p $project failed, so the action can't tell which files tsc would check"
+            rc=1
+            return
+          }
           # --showConfig lists the input files tsc would check, and the references as written.
           local files refs
           files=$(node -e 'const c = JSON.parse(require("fs").readFileSync(0, "utf8")); console.log((c.files || []).length)' <<<"$config")
