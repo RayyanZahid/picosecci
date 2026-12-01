@@ -26,6 +26,8 @@ Downloading a compiler on every run costs a minute or more. On a self-hosted run
 
 Recipe: `actions/rust-toolchain-cached/`.
 
+The same goes for a JavaScript project's dependencies. Even with the package store on the runner, `pnpm install` spent 9 to 11 seconds per job linking a fresh `node_modules`. Keeping the folder itself, keyed to the lockfile and toolchain, took that to under a second. Recipe: `actions/node-modules-cached/`.
+
 ## 5. Build native code once per version, and check it every time
 
 A native add-on or binary that only changes when its source version changes should be built once and cached. Key the cache by everything that changes the output, at least the source commit and the compiler version. Record a sha256 when you build it and check it on every use, so the job fails when the cached file has changed. Our native build took 57 to 87 seconds to build the first time on each runner and nothing after that.
