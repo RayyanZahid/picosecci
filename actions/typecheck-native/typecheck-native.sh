@@ -98,7 +98,7 @@ else
   echo "---- reference output"
   sed -n '1,200p' "$tmp/reference.out"
 fi
-if [ "$verdict" -ne 0 ] || [ "$ran_reference" = false ]; then
+if [ "$verdict" -ne 0 ] || [ "$ran_reference" = false ] || [ "$parity" = false ]; then
   echo "---- native output"
   sed -n '1,200p' "$tmp/native.out"
 fi
