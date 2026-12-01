@@ -5,7 +5,7 @@
 # Each runner on the machine has its own CI_PG_PORT, so jobs on different runners never share a database.
 # The cluster lives in /dev/shm with fsync off: it is fast, and nothing in it survives the job.
 set -euo pipefail
-: "${CI_PG_PORT:?CI_PG_PORT is not set; set it in the runner's .env}"
+: "${CI_PG_PORT:?CI_PG_PORT is not set; set it in the .env file of the runner}"
 B=${PG_BIN:-$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1)}
 [ -x "$B/initdb" ] || { echo "no Postgres server binaries found; set PG_BIN" >&2; exit 1; }
 D=/dev/shm/pg-$CI_PG_PORT
