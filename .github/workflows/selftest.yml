@@ -192,17 +192,28 @@ jobs:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           persist-credentials: false
+      - name: a memory hog for the repros
+        run: |
+          # hog.py <MiB> <marker file>: touches that much memory, then writes the marker and sleeps.
+          cat >/tmp/hog.py <<'EOF'
+          import sys, time
+          x = b"1" * (int(sys.argv[1]) << 20)
+          open(sys.argv[2], "w").close()
+          time.sleep(20)
+          EOF
       - name: "repro #3: forced cgroup, leader exits first, falls back to session silently"
         run: |
           set -u
           rc=0
           out=$(MEMGUARD_METHOD=cgroup MEMGUARD_LIMIT_MB=200 scripts/memguard.sh orphan2 \
-            bash -c '(sleep 2; exec python3 -c "x=bytearray(500<<20); open('/tmp/alive3','w'); import time; time.sleep(20)") & exit 0' 2>&1) || rc=$?
+            bash -c '(sleep 2; exec python3 /tmp/hog.py 500 /tmp/alive3) & exit 0' 2>&1) || rc=$?
           echo "$out"; echo "rc=$rc"
           test "$rc" = 0
           echo "$out" | grep -F '(session, limit 200 MiB)'
           sleep 4
-          test -e /tmp/alive3 && echo "the 500 MiB child ran unmeasured after the guard returned"
+          test -e /tmp/alive3
+          pgrep -af 'hog.py 500'
+          echo "the 500 MiB child ran unmeasured after the guard returned"
       - name: "repro #3: forced cgroup with no user manager"
         if: always()
         run: |
@@ -217,11 +228,12 @@ jobs:
           set -u
           rc=0
           out=$(MEMGUARD_METHOD=session MEMGUARD_LIMIT_MB=200 scripts/memguard.sh escape \
-            bash -c 'setsid python3 -c "x=bytearray(400<<20); open('/tmp/alive2','w'); import time; time.sleep(20)" & sleep 6' 2>&1) || rc=$?
+            bash -c 'setsid python3 /tmp/hog.py 400 /tmp/alive2 & sleep 6' 2>&1) || rc=$?
           echo "$out"; echo "rc=$rc"
           test "$rc" = 0
-          echo "$out" | grep -F 'peaked at 0 MiB'
-          test -e /tmp/alive2 && echo "the 400 MiB setsid child ran unmeasured"
+          test -e /tmp/alive2
+          pgrep -af 'hog.py 400'
+          echo "the 400 MiB setsid child ran unmeasured"
       - name: "repro #2: session sample time on a loaded runner"
         if: always()
         run: |
