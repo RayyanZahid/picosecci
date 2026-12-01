@@ -12,6 +12,7 @@ Each recipe has its source here and runs on any Linux runner.
 - [ ] Incremental typecheck, in `actions/tsc-incremental`. Runs `tsc --noEmit --incremental` with the build-info files kept in the tool cache. Each runner's first run is cold.
 - [ ] Parallel jobs behind one gate, in `examples/parallel-jobs-gate.yml`. Two or more jobs run side by side, and a gate job passes only when all of them pass, so branch protection needs one check name.
 - [ ] One test process for many files, in `examples/vitest-one-process/`. A vitest config with `isolate: false` and a setup file that resets state for each file, with the cases where this is unsafe.
+- [ ] Shared workers with fresh modules and mocks for each file, in `examples/vitest-fresh-modules/`. A setup file that does vitest's per-file resets itself under `isolate: false`, with the measured result and the cases where this is unsafe.
 - [ ] Stall check for self-hosted runners, in `scripts/stall-check/`. A read-only script for a one-minute timer. It logs when a job has waited five minutes while a matching runner is online and idle, when every matching runner is offline, and when no runner carries the label.
 - [ ] A/B measurement, in `scripts/ab.sh`. Runs two versions back to back on one machine for several rounds, reports medians and the change, and refuses to claim a result when the spread between rounds is larger than the difference.
 - [ ] Self-test, in `.github/workflows/selftest.yml`. Runs every open recipe against small fixtures on GitHub-hosted runners.
