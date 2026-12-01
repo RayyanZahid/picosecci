@@ -38,6 +38,8 @@ Recipe: `actions/verified-build-cache/`.
 
 Steps that don't depend on each other can run at the same time on separate runners. We split one job into two, one for checks and browser tests and one for typecheck and server tests, and added a small gate job that passes only when both pass. Branch protection then needs only the gate's name. A pull request run went from 5.4 minutes to 2.2 minutes, set by the longer job.
 
+Check the tests that need build output before you split. A test that skips when `dist/` or a compiled add-on is missing passes in a job that never built it, so the gate stays green with fewer tests run. Search the tests for guards like `existsSync` and `skipIf`, and compare the passed and skipped counts before and after the split. In the test job, download the build output as an artifact and fail the job when an expected file is missing. Then run `scripts/test-counts.py`, which fails the job when more tests skip or fewer pass than before.
+
 Recipe: `examples/parallel-jobs-gate.yml`.
 
 ## 7. Use more test workers where memory allows

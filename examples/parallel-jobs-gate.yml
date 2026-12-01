@@ -1,11 +1,18 @@
-# Two jobs that run side by side, and one gate job that passes only when both passed.
+# Jobs that run side by side, and one gate job that passes only when all of them passed.
 #
-# A pull request then waits for the longer of the two jobs rather than their sum, and branch protection
+# A pull request then waits for the longest job rather than the sum of them, and branch protection
 # (or a merge queue, or a person) needs to look at one check, `gate`, however the work is split. Adding
 # or renaming a job means changing `needs` here, never the branch protection settings.
 #
-# The steps both jobs share are written once as YAML anchors (&name) in the first job and named again
-# (*name) in the second. GitHub Actions has supported anchors since 2025. If your tooling does not
+# Watch for tests that need build output. A test that skips when dist/ or a compiled add-on is missing
+# passes in a job that never built it, so a split can run fewer tests and stay green. Before you split,
+# search the tests for guards like existsSync and skipIf, and note the passed and skipped counts. Here
+# the build job uploads dist/, the integration job downloads it, a guard step fails when it is missing,
+# and scripts/test-counts.py fails the job when more tests skip or fewer pass than before the split.
+# When the build is short, running it inside the test job works too.
+#
+# The steps the jobs share are written once as YAML anchors (&name) in the first job and named again
+# (*name) in the others. GitHub Actions has supported anchors since 2025. If your tooling does not
 # understand them, copy the steps instead.
 name: ci
 
@@ -23,7 +30,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  lint-and-unit:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -37,23 +44,55 @@ jobs:
       - &install
         name: install
         run: npm ci
-      - run: npm run lint
-      - run: npm run test:unit
+      - run: npm run build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist
+          if-no-files-found: error
+          retention-days: 1
 
-  typecheck-and-integration:
+  lint-and-unit:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - *checkout
       - *setup-node
       - *install
+      - run: npm run lint
+      - run: npm run test:unit
+
+  typecheck-and-integration:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # The passed count from the last run before the split, and the skips that run had.
+      MIN_PASSED: 412
+      MAX_SKIPPED: 3
+    steps:
+      - *checkout
+      - *setup-node
+      - *install
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - name: build output is here
+        run: |
+          for f in dist/index.html; do
+            test -s "$f" || { echo "::error::build output $f is missing"; exit 1; }
+          done
       - uses: RayyanZahid/picosecci/actions/tsc-incremental@<commit-sha>
-      - run: npm run test:integration
+      - run: npm run test:integration -- --reporter=default --reporter=junit --outputFile.junit=integration.xml
+      # Copy scripts/test-counts.py into your repository; it needs only Python 3.
+      - name: test counts
+        run: python3 scripts/test-counts.py --min-passed "$MIN_PASSED" --max-skipped "$MAX_SKIPPED" integration.xml
 
   # The one check to require. `if: always()` makes it run, and fail, when a job it needs failed or was
   # cancelled. Without it a failed dependency would skip the gate, and a skipped check counts as passing.
   gate:
-    needs: [lint-and-unit, typecheck-and-integration]
+    needs: [build, lint-and-unit, typecheck-and-integration]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

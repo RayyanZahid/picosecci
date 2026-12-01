@@ -20,4 +20,10 @@ npx vitest run --maxWorkers="$(scripts/cpu-quota.sh --minus 4)"
 npx jest --maxWorkers="$(scripts/cpu-quota.sh)"
 ```
 
+`test-counts.py` reads JUnit XML reports, which vitest, jest, node's test runner and pytest can all write, and prints the passed, skipped and failed counts. It exits 1 when fewer tests passed than `--min-passed`, more skipped than `--max-skipped`, or any failed, so a job that quietly runs fewer tests fails. [`examples/parallel-jobs-gate.yml`](../examples/parallel-jobs-gate.yml) uses it after a split.
+
+```bash
+scripts/test-counts.py --min-passed 412 --max-skipped 3 reports/*.xml
+```
+
 `stall-check/` watches self-hosted runners for jobs that wait while a runner sits idle. See [its README](stall-check/README.md).
