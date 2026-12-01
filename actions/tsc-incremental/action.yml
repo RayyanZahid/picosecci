@@ -23,10 +23,10 @@ inputs:
     default: ""
 outputs:
   warm:
-    description: true when a .tsbuildinfo from an earlier run was there to start from.
+    description: true when every .tsbuildinfo from an earlier run was there to start from.
     value: ${{ steps.tsc.outputs.warm }}
   tsbuildinfo:
-    description: The path of the .tsbuildinfo file.
+    description: The path of the .tsbuildinfo file, one line per checked tsconfig when the project is a solution file with references.
     value: ${{ steps.tsc.outputs.tsbuildinfo }}
 runs:
   using: composite
@@ -41,25 +41,67 @@ runs:
         TSCI_ARGS: ${{ inputs.args }}
       run: |
         set -euo pipefail
-        [ -f "$TSCI_PROJECT" ] || { echo "no tsconfig at $PWD/$TSCI_PROJECT"; exit 1; }
-        # The key becomes one file name: anything but letters, digits, dot and dash turns into an underscore.
-        name=$(printf '%s' "$TSCI_KEY" | tr -c 'A-Za-z0-9.-' '_' | cut -c1-200)
         cache="${RUNNER_TOOL_CACHE:?RUNNER_TOOL_CACHE is not set}/picosecci-tsc"
         mkdir -p "$cache"
-        info="$cache/$name.tsbuildinfo"
-        warm=false
-        [ -f "$info" ] && warm=true
-        echo "tsbuildinfo: $info (warm=$warm)"
-        # One tsc per cache entry at a time, in case several runners on one machine share this tool cache.
-        exec 9>"$info.lock"
-        flock 9
         read -ra extra <<<"$TSCI_ARGS"
-        set +e
-        $TSCI_TSC --noEmit --incremental --tsBuildInfoFile "$info" -p "$TSCI_PROJECT" "${extra[@]}"
-        rc=$?
-        set -e
+        warm=true
+        infos=()
+        rc=0
+
+        # check <tsconfig> <key> [depth]
+        # A tsconfig with "files": [] and only "references" (a solution file, the layout Vite templates
+        # create) gives plain `tsc -p` nothing to check, and tsc exits 0. So each referenced tsconfig is
+        # checked on its own, with its own .tsbuildinfo, and a tsconfig with no input files at all fails.
+        check() {
+          local project=$1 key=$2 depth=${3:-0}
+          [ -f "$project" ] || { echo "::error::no tsconfig at $PWD/$project"; rc=1; return; }
+          [ "$depth" -lt 8 ] || { echo "::error::$project: references nest more than 8 deep"; rc=1; return; }
+          local config
+          config=$($TSCI_TSC --showConfig -p "$project") || { echo "::error::tsc --showConfig -p $project failed"; rc=1; return; }
+          # --showConfig lists the input files tsc would check, and the references as written.
+          local files refs
+          files=$(node -e 'const c = JSON.parse(require("fs").readFileSync(0, "utf8")); console.log((c.files || []).length)' <<<"$config")
+          refs=$(node -e 'const c = JSON.parse(require("fs").readFileSync(0, "utf8")); for (const r of c.references || []) console.log(r.path)' <<<"$config")
+          if [ "$files" = 0 ]; then
+            if [ -z "$refs" ]; then
+              echo "::error::$project has no input files, so tsc would check nothing and pass"
+              rc=1
+              return
+            fi
+            echo "$project has no input files of its own; checking each of its references"
+            local dir ref target list
+            dir=$(dirname "$project")
+            mapfile -t list <<<"$refs"
+            for ref in "${list[@]}"; do
+              target="$dir/$ref"
+              [ -d "$target" ] && target="$target/tsconfig.json"
+              target=$(realpath -m --relative-to=. "$target")
+              check "$target" "$key/$target" $((depth + 1))
+            done
+            return
+          fi
+          # The key becomes one file name: anything but letters, digits, dot and dash turns into an underscore.
+          local name info
+          name=$(printf '%s' "$key" | tr -c 'A-Za-z0-9.-' '_' | cut -c1-200)
+          info="$cache/$name.tsbuildinfo"
+          local this_warm=false
+          [ -f "$info" ] && this_warm=true
+          [ "$this_warm" = true ] || warm=false
+          infos+=("$info")
+          echo "$project: $files input files, tsbuildinfo $info (warm=$this_warm)"
+          # One tsc per cache entry at a time, in case several runners on one machine share this tool cache.
+          exec 9>"$info.lock"
+          flock 9
+          $TSCI_TSC --noEmit --incremental --tsBuildInfoFile "$info" -p "$project" "${extra[@]}" || rc=$?
+          exec 9>&-
+        }
+
+        check "$TSCI_PROJECT" "$TSCI_KEY"
+        [ "${#infos[@]}" -gt 0 ] || warm=false
         {
           echo "warm=$warm"
-          echo "tsbuildinfo=$info"
+          echo "tsbuildinfo<<PICOSECCI_EOF"
+          printf '%s\n' "${infos[@]}"
+          echo "PICOSECCI_EOF"
         } >>"$GITHUB_OUTPUT"
         exit "$rc"

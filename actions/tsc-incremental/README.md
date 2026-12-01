@@ -16,7 +16,7 @@ The `.tsbuildinfo` records each source file's path relative to the `.tsbuildinfo
 
 ## Outputs
 
-`warm` is `true` when an earlier `.tsbuildinfo` was there. `tsbuildinfo` is its path.
+`warm` is `true` when every earlier `.tsbuildinfo` was there. `tsbuildinfo` is its path, with one line per checked tsconfig for a solution tsconfig.
 
 ## Usage
 
@@ -29,9 +29,13 @@ The `.tsbuildinfo` records each source file's path relative to the `.tsbuildinfo
 
 For a monorepo, run it once per package with a different `working-directory`.
 
+## Solution tsconfigs
+
+A solution tsconfig has `"files": []` and only `"references"`, which is the layout Vite templates create. Plain `tsc -p` on that file checks no files and exits 0, so a type error would pass. The action asks `tsc --showConfig` for the project's input files first. If there are none and the file has references, it checks each referenced tsconfig on its own, with its own `.tsbuildinfo` in the cache. If there are none and no references, the step fails.
+
 ## Limits
 
 - The cache is per runner. Each runner's first run is cold and takes as long as a plain `tsc --noEmit`, and so does every run on a GitHub-hosted runner, whose tool cache starts empty in every job. If you want hosted runners warm too, save and restore `$RUNNER_TOOL_CACHE/picosecci-tsc` with `actions/cache`; the checkout path on hosted runners is the same in every job, so the relative paths still match.
 - If the checkout moves to a different path, tsc sees every file as new and runs cold once. That is slower, never wrong.
 - A different TypeScript version ignores the old `.tsbuildinfo` and starts cold.
-- It runs plain `tsc -p`. For project references (`tsc -b`), each referenced project writes its own `.tsbuildinfo` next to its output, and this action does not move those.
+- It runs plain `tsc -p`, never `tsc -b`. A referenced project that imports another one's output needs that output built first, and this action builds nothing, so tsc reports the missing output as an error.
