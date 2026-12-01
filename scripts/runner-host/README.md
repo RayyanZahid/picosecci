@@ -134,11 +134,11 @@ A shell from `sudo -u ci-runner` runs outside the runner slice. The fence lets t
 
 ```bash
 sudo systemd-run --wait --pipe --uid=ci-runner --slice=ci-runners.slice \
-  --setenv=HOME=/srv/ci-runners/home --working-directory=/srv/ci-runners/home \
+  --setenv=HOME=/srv/ci-runners/home/runner-1 --working-directory=/srv/ci-runners/home/runner-1 \
   bash -c 'cd my-project && cargo test'
 ```
 
-This shell still lacks the runner's `.env`, so set `CI_PG_PORT` yourself if the test uses `pg-throwaway`.
+This shell still lacks the runner's `.env`, so set `CI_PG_PORT` yourself if the test uses `pg-throwaway`. It uses runner 1's HOME, so stop that runner first if a job might be running there.
 
 ## Traps we hit
 
@@ -161,6 +161,10 @@ Two fences on one machine must use different packet marks. Every nftables table 
 Ubuntu's `nftables.service` starts with `flush ruleset`, which deletes every table, this fence included. The fence loads after that service and reloads whenever it restarts, and the runners stop while the fence is down.
 
 All runners once shared the machine's `/dev/shm`, because `PrivateDevices` keeps it shared. The job hook deleted every file the CI user owned there, so a job starting on one runner deleted the Postgres of a job still running on another. That job failed mid-test with "could not open file", "could not open shared memory segment" or "Connection refused". Each runner now gets its own `/dev/shm` of `SHM_SIZE`, and the hook removes only files named with its own `CI_PG_PORT`.
+
+All runners once shared one HOME, `$ROOT/home`. Actions that install into HOME clear their folder at the start of each job, so two jobs that started together on two runners broke each other. `pnpm/action-setup` clears `~/setup-pnpm` on every run. On a TypeScript repository with two runners, the job that started second deleted the first job's folder: one job failed with "process.cwd failed ... uv_cwd" and another with "ENOTEMPTY: directory not empty, rmdir '.../home/setup-pnpm'". The old workflow failed this way whenever two of its jobs started within a few seconds. Each runner now gets its own HOME, `$ROOT/home/runner-N`, and its own `.path` entry for `~/.cargo/bin`. It still pays to point such actions at the tool cache (`dest: ${{ runner.tool_cache }}/setup-pnpm`), which keeps them per runner on any host.
+
+Running `install.sh` again on a machine with the old shared HOME moves each runner to its own HOME and leaves `$ROOT/home` in place. Anything jobs kept there, such as pnpm, npm or pip caches, a Playwright browser or a toolchain in `~/.cargo`, is not copied, so each runner fills its own again on its first job. Delete the old files in `$ROOT/home` once the runners are warm. Tool caches under each runner's `_work/_tool` are unchanged.
 
 A self-hosted runner keeps its workspace between jobs, including the repository's `.git` folder. A job that runs `git worktree add` must run `git worktree prune` first, or the second run on that runner fails because the worktree from the first run is still registered.
 
