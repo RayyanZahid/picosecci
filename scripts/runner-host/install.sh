@@ -219,7 +219,9 @@ for i in $(seq 1 "$RUNNERS"); do
   d=$ROOT/runner-$i
   h=$ROOT/home/runner-$i
   install -d -o "$CI_USER" -g "$CI_USER" -m 750 "$h"
-  if [ ! -f "$d/.runner" ]; then
+  # Runner 2.33x and later renames .runner to .runner_migrated after its first start. Checking .runner
+  # alone made a rerun of this script try to register again, and config.sh refused: "already configured".
+  if [ ! -f "$d/.runner" ] && [ ! -f "$d/.runner_migrated" ]; then
     install -d -o "$CI_USER" -g "$CI_USER" -m 750 "$d"
     sudo -u "$CI_USER" tar -xzf "$pkg" -C "$d"
     # The token goes in through the environment. On the command line (--token) any local user could read
