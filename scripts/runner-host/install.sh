@@ -27,6 +27,8 @@
 #   ci-runners-nft.service     the CI user reaches the internet, its own Postgres ports and servers its own jobs
 #                              start; no private ranges, no tailnet, no other loopback service
 #   ci-runner@N.service        one sandboxed service per runner; systemd restarts it if it stops
+#   $ROOT/home/runner-N        each runner's own HOME, so tools that install into HOME (pnpm/action-setup,
+#                              npm, pip, Playwright) never clear another runner's files mid-job
 set -euo pipefail
 : "${RUNNER_URL:?set RUNNER_URL}" "${RUNNER_LABELS:?set RUNNER_LABELS}"
 RUNNERS=${RUNNERS:-4}
@@ -174,7 +176,9 @@ Slice=ci-runners.slice
 User=$CI_USER
 Group=$CI_USER
 WorkingDirectory=$ROOT/runner-%i
-Environment=HOME=$ROOT/home
+# Each runner has its own HOME. With one shared HOME, a tool that clears a folder there at the start of a
+# job (pnpm/action-setup clears ~/setup-pnpm) deleted the folder another runner's job was using.
+Environment=HOME=$ROOT/home/runner-%i
 ExecStart=$ROOT/runner-%i/run.sh
 Restart=always
 RestartSec=5
@@ -213,20 +217,24 @@ systemctl restart ci-runners-nft.service
 
 for i in $(seq 1 "$RUNNERS"); do
   d=$ROOT/runner-$i
-  if [ ! -f "$d/.runner" ]; then
+  h=$ROOT/home/runner-$i
+  install -d -o "$CI_USER" -g "$CI_USER" -m 750 "$h"
+  # Runner 2.33x and later renames .runner to .runner_migrated after its first start. Checking .runner
+  # alone made a rerun of this script try to register again, and config.sh refused: "already configured".
+  if [ ! -f "$d/.runner" ] && [ ! -f "$d/.runner_migrated" ]; then
     install -d -o "$CI_USER" -g "$CI_USER" -m 750 "$d"
     sudo -u "$CI_USER" tar -xzf "$pkg" -C "$d"
     # The token goes in through the environment. On the command line (--token) any local user could read
     # it from /proc for as long as config.sh runs; a process environment is readable only by its owner and root.
     (cd "$d" && ACTIONS_RUNNER_INPUT_TOKEN="$TOKEN" runuser -u "$CI_USER" -w ACTIONS_RUNNER_INPUT_TOKEN -- \
-       env HOME="$ROOT/home" ./config.sh --unattended --url "$RUNNER_URL" \
+       env HOME="$h" ./config.sh --unattended --url "$RUNNER_URL" \
        --name "$(hostname -s)-$i" --labels "$RUNNER_LABELS" --work _work --replace >/dev/null)
   fi
   # config.sh writes .env and .path from the environment it ran in. Jobs take their PATH from .path,
   # so write both here, after config.sh.
   printf 'CI_RUNNER_N=%s\nCI_PG_PORT=%s\nACTIONS_RUNNER_HOOK_JOB_STARTED=%s\nACTIONS_RUNNER_HOOK_JOB_COMPLETED=%s\nRUNNER_TOOL_CACHE=%s\nLANG=C.UTF-8\n' \
     "$i" "$((PG_PORT_BASE + i))" "$ROOT/bin/job-hook.sh" "$ROOT/bin/job-hook.sh" "$d/_work/_tool" > "$d/.env"
-  printf '%s\n' "$ROOT/home/.cargo/bin:$ROOT/bin:/usr/local/bin:/usr/bin:/bin" > "$d/.path"
+  printf '%s\n' "$h/.cargo/bin:$ROOT/bin:/usr/local/bin:/usr/bin:/bin" > "$d/.path"
   chown "$CI_USER:$CI_USER" "$d/.env" "$d/.path"
   systemctl enable "ci-runner@$i.service" >/dev/null
   systemctl restart "ci-runner@$i.service"
