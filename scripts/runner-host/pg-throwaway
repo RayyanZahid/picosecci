@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# pg-throwaway start USER DB   starts an empty Postgres for this runner and prints its URL
+# pg-throwaway stop            stops it and deletes its files
+#
+# Each runner on the machine has its own CI_PG_PORT, so jobs on different runners never share a database.
+# The cluster lives in /dev/shm with fsync off: it is fast, and nothing in it survives the job.
+set -euo pipefail
+: "${CI_PG_PORT:?CI_PG_PORT is not set; set it in the .env file of the runner}"
+B=${PG_BIN:-$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1)}
+[ -x "$B/initdb" ] || { echo "no Postgres server binaries found; set PG_BIN" >&2; exit 1; }
+D=/dev/shm/pg-$CI_PG_PORT
+case "${1:-}" in
+  start)
+    u=${2:?user}; db=${3:?db}
+    "$B/pg_ctl" -D "$D" stop -m immediate >/dev/null 2>&1 || true
+    rm -rf "$D" "$D.log"
+    "$B/initdb" -D "$D" -U "$u" --auth=trust >/dev/null
+    "$B/pg_ctl" -D "$D" -w -l "$D.log" \
+      -o "-p $CI_PG_PORT -k /dev/shm -c listen_addresses=127.0.0.1 -c fsync=off -c synchronous_commit=off -c full_page_writes=off" \
+      start >/dev/null
+    "$B/createdb" -h 127.0.0.1 -p "$CI_PG_PORT" -U "$u" "$db"
+    echo "postgresql://$u:x@127.0.0.1:$CI_PG_PORT/$db" ;;
+  stop)
+    "$B/pg_ctl" -D "$D" stop -m immediate >/dev/null 2>&1 || true
+    rm -rf "$D" "$D.log" ;;
+  *) echo "usage: pg-throwaway start USER DB | stop" >&2; exit 2 ;;
+esac

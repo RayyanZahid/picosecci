@@ -8,6 +8,8 @@ A CI change can look faster on one run and be slower on the next, because runner
 
 `scripts/ab.sh` runs two commands this way and refuses to claim a result when the noise is bigger than the difference.
 
+Before you move a workflow to a different machine, time its real steps on that machine. A server with more cores can still be slower per core: on ours, Rust and Python jobs got 1.2 to 6 times faster while a TypeScript build got slower.
+
 ## 2. Find the step that dominates
 
 Most of a pipeline's time usually sits in one or two steps. `gh run view <run-id> --json jobs` lists every step's start and end, so you can rank them. In our pipeline the server test suite took 135 of 322 seconds, so that is where the first changes went.
@@ -61,6 +63,18 @@ Recipe: `scripts/stall-check/`.
 ## 11. Keep fork pull requests off self-hosted runners
 
 On a public repo, a pull request from a fork can run its own code in your workflow. On a self-hosted runner that code runs on your machine. Use GitHub-hosted runners for public repos, or require approval for every outside contributor's run and never give those runs secrets.
+
+## 12. Run several runners on one machine as services
+
+One self-hosted runner takes one job at a time, so a single runner makes pull requests wait in line. Register several runners on the machine, each as a systemd service that restarts itself, and put them all in one slice with a shared CPU and memory cap. Run them as a user with no sudo, behind a firewall rule that lets that user reach the internet and nothing on the machine or its private network. A Rust gate with Postgres tests went from about 380 seconds on GitHub-hosted runners to about 60 seconds this way, because its build output stays on the runner.
+
+Recipe: `scripts/runner-host/`.
+
+## 13. Give every job its own empty database
+
+A database shared between jobs keeps the last job's rows, and tests that count or requeue rows then fail on the second run. On GitHub-hosted runners a `services:` container gives each job a fresh one. On a self-hosted machine without Docker, start a throwaway Postgres in shared memory on a port that belongs to the runner, and delete it in a job hook before and after every job. It starts in about a second.
+
+Recipe: `scripts/runner-host/pg-throwaway`.
 
 ## What didn't pay off
 
