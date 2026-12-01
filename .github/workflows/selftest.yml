@@ -144,17 +144,26 @@ jobs:
 
   memguard:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           persist-credentials: false
       - name: a step under its limit passes
+        id: under
         uses: ./actions/memguard
         with:
           label: under the limit
           limit-mb: 300
           run: python3 -c "x = b'1' * (100 << 20); import time; time.sleep(2)"
+      - name: the action reports the method it used
+        env:
+          METHOD: ${{ steps.under.outputs.method }}
+          PEAK: ${{ steps.under.outputs.peak-mb }}
+        run: |
+          echo "method=$METHOD peak=$PEAK"
+          test "$METHOD" = cgroup
+          test "$PEAK" -ge 100
       - name: a step over its limit is stopped
         id: over
         continue-on-error: true
@@ -163,6 +172,15 @@ jobs:
           label: over the limit
           limit-mb: 200
           run: python3 -c "x = b'1' * (400 << 20); import time; time.sleep(60)"
+      - name: a memory hog for the tests below
+        run: |
+          # hog.py <MiB> <marker file> [seconds]: touches that much memory, writes the marker, sleeps.
+          cat >"$RUNNER_TEMP/hog.py" <<'EOF'
+          import sys, time
+          x = b"1" * (int(sys.argv[1]) << 20)
+          open(sys.argv[2], "w").close()
+          time.sleep(float(sys.argv[3]) if len(sys.argv) > 3 else 60)
+          EOF
       - name: the script directly, in each mode
         run: |
           set -u
@@ -180,6 +198,91 @@ jobs:
           done
           # Nothing the guard started is left running.
           ! pgrep -f '^python3 -c x = b'
+      - name: processes that leave the session or outlive the command are counted (issue 2)
+        env:
+          HOG: ${{ runner.temp }}/hog.py
+        run: |
+          set -u
+          for method in cgroup session; do
+            echo "== $method"
+            # A child that calls setsid while the command is still running.
+            rc=0; start=$(date +%s)
+            MEMGUARD_METHOD=$method MEMGUARD_LIMIT_MB=150 scripts/memguard.sh "setsid child" \
+              bash -c 'setsid python3 "$HOG" 300 /tmp/m1 & sleep 8' || rc=$?
+            test "$rc" = 137
+            test $(( $(date +%s) - start )) -lt 30
+            # A child that starts after the command has exited, in a new session.
+            rc=0; start=$(date +%s)
+            MEMGUARD_METHOD=$method MEMGUARD_LIMIT_MB=150 scripts/memguard.sh "orphan" \
+              bash -c '(sleep 2; exec setsid python3 "$HOG" 300 /tmp/m2) & exit 0' || rc=$?
+            test "$rc" = 137
+            test $(( $(date +%s) - start )) -lt 30
+            # An orphan under the limit is measured, and the guard waits for it to end.
+            rc=0; start=$(date +%s)
+            out=$(MEMGUARD_METHOD=$method MEMGUARD_LIMIT_MB=500 scripts/memguard.sh "orphan under" \
+              bash -c '(sleep 1; exec setsid python3 "$HOG" 100 /tmp/m3 3) & exit 0' 2>&1) || rc=$?
+            echo "$out"
+            test "$rc" = 0
+            test $(( $(date +%s) - start )) -ge 4
+            peak=$(echo "$out" | sed -n 's/.*peaked at \([0-9]*\) MiB.*/\1/p')
+            test "$peak" -ge 100
+          done
+          ! pgrep -f 'hog.py'
+      - name: a forced cgroup method that can't run fails loudly (issue 3)
+        run: |
+          set -u
+          # No user manager to talk to, as on a self-hosted runner installed as a system service.
+          nobus() { env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR=/nonexistent "$@"; }
+          rm -f /tmp/ran
+          rc=0
+          err=$(nobus MEMGUARD_METHOD=cgroup scripts/memguard.sh forced bash -c 'touch /tmp/ran' 2>&1) || rc=$?
+          echo "$err"
+          test "$rc" = 2
+          echo "$err" | grep -F 'MEMGUARD_METHOD=cgroup was set'
+          test ! -e /tmp/ran
+          # auto falls back, runs the command, and says so in the log, the summary and the output.
+          out_file=$(mktemp); summary=$(mktemp)
+          rc=0
+          log=$(nobus MEMGUARD_METHOD=auto GITHUB_OUTPUT="$out_file" GITHUB_STEP_SUMMARY="$summary" \
+            scripts/memguard.sh fallback bash -c 'touch /tmp/ran' 2>&1) || rc=$?
+          echo "$log"; cat "$out_file" "$summary"
+          test "$rc" = 0
+          test -e /tmp/ran
+          grep -x 'method=session' "$out_file"
+          grep -F 'session (auto: cgroup unavailable' "$summary"
+          echo "$log" | grep -F 'session (auto: cgroup unavailable'
+      - name: a forced cgroup run whose command exits first keeps the scope (issue 3)
+        env:
+          HOG: ${{ runner.temp }}/hog.py
+        run: |
+          set -u
+          rc=0
+          out_file=$(mktemp)
+          out=$(MEMGUARD_METHOD=cgroup MEMGUARD_LIMIT_MB=200 GITHUB_OUTPUT="$out_file" scripts/memguard.sh orphan2 \
+            bash -c '(sleep 2; exec python3 "$HOG" 500 /tmp/m5) & exit 0' 2>&1) || rc=$?
+          echo "$out"
+          test "$rc" = 137
+          grep -x 'method=cgroup' "$out_file"
+          ! pgrep -f 'hog.py'
+      - name: a session sample stays fast on a loaded runner (issue 2)
+        env:
+          HOG: ${{ runner.temp }}/hog.py
+        run: |
+          set -u
+          # 600 idle processes and every CPU busy. Each ends by itself within 90 seconds.
+          for i in $(seq 600); do sleep 90 >/dev/null 2>&1 & done
+          for i in $(seq "$(nproc)"); do timeout 60 sh -c 'while :; do :; done' >/dev/null 2>&1 & done
+          sleep 1
+          echo "processes: $(ls -d /proc/[0-9]* | wc -l), cpus: $(nproc)"
+          out_file=$(mktemp)
+          MEMGUARD_METHOD=session GITHUB_OUTPUT="$out_file" scripts/memguard.sh "loaded" \
+            bash -c 'for i in $(seq 20); do sleep 6 & done; python3 "$HOG" 50 /tmp/m6 5'
+          cat "$out_file"
+          ms=$(sed -n 's/^sample-ms=//p' "$out_file")
+          # Under 100 ms a sample at the default 0.5 s interval keeps the guard below a fifth of one
+          # core, and it notices a step over its limit within about 0.6 s.
+          test -n "$ms"
+          test "$ms" -lt 100
       - name: the over-limit step failed
         env:
           OVER: ${{ steps.over.outcome }}

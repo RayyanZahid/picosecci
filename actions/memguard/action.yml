@@ -13,17 +13,28 @@ inputs:
     required: false
     default: "2048"
   method:
-    description: auto, cgroup or session. auto uses a transient systemd scope when one can be made, else sums the command's session.
+    description: auto, cgroup or session. auto uses a transient systemd scope when one can be made, else measures the command's process tree. cgroup fails the step with exit 2 when a scope can't be made.
     required: false
     default: auto
   working-directory:
     description: The directory to run the command in.
     required: false
     default: .
+outputs:
+  method:
+    description: The method actually used, cgroup or session.
+    value: ${{ steps.guard.outputs.method }}
+  peak-mb:
+    description: The peak of anonymous plus shared memory, in MiB.
+    value: ${{ steps.guard.outputs.peak-mb }}
+  sample-ms:
+    description: How long one memory sample took on average, in milliseconds.
+    value: ${{ steps.guard.outputs.sample-ms }}
 runs:
   using: composite
   steps:
     - name: ${{ inputs.label }}
+      id: guard
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
