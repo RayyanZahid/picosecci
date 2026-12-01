@@ -3,4 +3,8 @@
 # Nothing from one job's database or shared-memory files reaches the next job. The runner only accepts
 # hook files whose names end in .sh, .ps1 or .js.
 "$(dirname "$0")/pg-throwaway" stop || true
-find /dev/shm -mindepth 1 -maxdepth 1 -user "$(id -un)" -exec rm -rf {} + 2>/dev/null || true
+# Every runner on the machine shares /dev/shm, so only this runner's files go: their names carry its
+# CI_PG_PORT. Sweeping every file the user owns deletes the database of a job running on another runner.
+if [ -n "${CI_PG_PORT:-}" ]; then
+  find /dev/shm -mindepth 1 -maxdepth 1 -user "$(id -un)" -name "*${CI_PG_PORT}*" -exec rm -rf {} + 2>/dev/null || true
+fi
