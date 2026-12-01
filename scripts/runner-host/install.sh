@@ -12,9 +12,12 @@
 #   MEM_MAX         memory cap shared by all runners (default 16G)
 #   PG_PORT_BASE    runner N gets Postgres port PG_PORT_BASE+N (default 55430)
 #   HIDE_PATHS      space-separated paths the runners must not see, for example other services' data
+#   FENCE_MARK      packet mark for the fence (default 0x5c00 plus the CI user's uid modulo 256); each
+#                   fence on one machine needs its own
 #
 # What you get:
 #   ci-runners.slice           one cap for all runners, with low CPU and IO weight so the machine's other work comes first
+#   ci-runners-anchor.service  one sleeping process that keeps the slice's cgroup in place for the fence
 #   ci-runners-nft.service     the CI user reaches the internet, its own Postgres ports and servers its own jobs
 #                              start; no private ranges, no tailnet, no other loopback service
 #   ci-runner@N.service        one sandboxed service per runner; systemd restarts it if it stops
@@ -27,6 +30,10 @@ CPU_QUOTA=${CPU_QUOTA:-1600%}
 MEM_MAX=${MEM_MAX:-16G}
 PG_PORT_BASE=${PG_PORT_BASE:-55430}
 HIDE_PATHS=${HIDE_PATHS:-}
+# The packet mark the fence uses to pass a job's loopback traffic to its own servers. Every nftables
+# table on the machine sees every packet, and each rejects marked packets it doesn't own, so two
+# fences on one machine must use different marks. Keep it below 0x10000; Tailscale uses higher bits.
+FENCE_MARK=${FENCE_MARK:-}
 VER=2.338.2
 SHA=baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -35,6 +42,11 @@ read -r TOKEN
 
 # ---- user and helpers
 id "$CI_USER" >/dev/null 2>&1 || useradd --system --home-dir "$ROOT/home" --shell /usr/sbin/nologin --user-group "$CI_USER"
+[ -n "$FENCE_MARK" ] || FENCE_MARK=$(printf '0x%x' $((0x5c00 + $(id -u "$CI_USER") % 256)))
+others=$(nft list ruleset 2>/dev/null | awk '/^table inet ci_runners /{skip=1} !skip{print} skip&&/^}/{skip=0}')
+if printf '%s\n' "$others" | grep -qiE "mark (set )?0x0*${FENCE_MARK#0x}( |$)"; then
+  echo "another nftables table already uses mark $FENCE_MARK; set FENCE_MARK to a free one" >&2; exit 1
+fi
 install -d -o "$CI_USER" -g "$CI_USER" -m 750 "$ROOT" "$ROOT/home" "$ROOT/dist"
 install -d -o root -g "$CI_USER" -m 750 "$ROOT/bin"
 install -o root -g root -m 755 "$HERE/pg-throwaway" "$HERE/job-hook.sh" "$ROOT/bin/"
@@ -73,23 +85,52 @@ table inet ci_runners {
     oifname "lo" tcp dport { 53, $((PG_PORT_BASE + 1))-$last } accept
     # Other loopback traffic from the CI user is marked here and decided in the input chain, where the
     # receiving socket is known. A socket inside the runner slice, such as a test's own server, is allowed.
-    oifname "lo" meta mark set 0x5c1 accept
+    oifname "lo" meta mark set $FENCE_MARK accept
     ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16 } reject
     ip6 daddr { fc00::/7, fe80::/10 } reject
   }
   chain in {
     type filter hook input priority 0; policy accept;
-    iifname "lo" meta mark 0x5c1 socket cgroupv2 level 1 "ci-runners.slice" accept
-    iifname "lo" meta mark 0x5c1 reject
+    # A dash in a slice name means nesting, so systemd puts ci-runners.slice inside ci.slice.
+    iifname "lo" meta mark $FENCE_MARK socket cgroupv2 level 2 "ci.slice/ci-runners.slice" accept
+    iifname "lo" meta mark $FENCE_MARK reject
   }
 }
+EOF
+# systemd creates a slice's cgroup only while a process runs in it, and nft resolves the cgroup in the
+# fence to its id when the rules load. With no process in the slice, the load fails with "cgroupv2 path
+# fails", so a fresh install or a reboot leaves no fence. If the cgroup were deleted and made again later,
+# the loaded rule would point at the old id. This service holds one sleeping process in the slice, so the
+# cgroup exists before the fence loads and keeps the same id while the runners restart.
+cat > /etc/systemd/system/ci-runners-anchor.service <<EOF
+[Unit]
+Description=Keeps the CI runner slice's cgroup in place for the egress fence
+
+[Service]
+Slice=ci-runners.slice
+User=$CI_USER
+Group=$CI_USER
+ExecStart=/usr/bin/sleep infinity
+Restart=always
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target
 EOF
 cat > /etc/systemd/system/ci-runners-nft.service <<'EOF'
 [Unit]
 Description=Egress fence for the CI runner user
-# The fence names the slice's cgroup, which must exist when the rules load.
-Wants=ci-runners.slice
-After=ci-runners.slice
+# The fence names the slice's cgroup, which the anchor keeps in place. BindsTo reloads the fence when the
+# anchor restarts, and the runners require the fence, so a runner never runs unfenced.
+BindsTo=ci-runners-anchor.service
+PartOf=ci-runners-anchor.service
+After=ci-runners-anchor.service
 
 [Service]
 Type=oneshot
@@ -145,6 +186,7 @@ InaccessiblePaths=-/etc/sudoers.d$hide
 WantedBy=multi-user.target
 EOF
 systemctl daemon-reload
+systemctl enable --now ci-runners-anchor.service
 systemctl enable --now ci-runners-nft.service
 systemctl restart ci-runners-nft.service
 
