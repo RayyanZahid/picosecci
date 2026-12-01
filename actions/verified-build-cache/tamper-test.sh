@@ -131,6 +131,24 @@ mv "$files" "$T/files-copy"
 ln -s "$T/files-copy" "$files"
 refused 'is a symlink'
 
+fresh "manifest changed without its sha256"
+echo "d 755 - out/extra" >>"$entry/MANIFEST"
+refused 'no longer matches MANIFEST.sha256'
+
+fresh "manifest line with a .. path, sha256 rewritten to match"
+echo "d 755 - out/../../escape" >>"$entry/MANIFEST"
+sha256sum <"$entry/MANIFEST" | cut -c1-64 >"$entry/MANIFEST.sha256"
+refused 'a path with . or ..'
+
+fresh "file, manifest and sha256 all rewritten, with manifest-sha256 pinned"
+good=$(cat "$entry/MANIFEST.sha256")
+echo planted >"$files/out/a.txt"
+sum=$(sha256sum <"$files/out/a.txt" | cut -c1-64)
+sed -i -E "s|^f ([0-7]+) [0-9a-f]{64} out/a.txt\$|f \\1 $sum out/a.txt|" "$entry/MANIFEST"
+sha256sum <"$entry/MANIFEST" | cut -c1-64 >"$entry/MANIFEST.sha256"
+pin=$good
+refused 'does not match the pinned manifest-sha256'
+
 fresh "the build leaves a symlink"
 sudo rm -rf "$T/cache"
 run_action true "$fixture_build"$'\nln -s /etc/hostname out/link'
@@ -144,12 +162,13 @@ else
   failed+=("$name")
 fi
 
-fresh "a clean entry"
+fresh "a clean entry, with manifest-sha256 pinned"
+pin=$(cat "$entry/MANIFEST.sha256")
 run_action true 'echo "must not build"; exit 1'
 echo "::group::$name (exit $rc)"
 cat "$T/log"
 echo "::endgroup::"
-if [ "$rc" = 0 ] && grep -qx 'hit=true' "$T/github_output" && diff -r "$T/orig" "$work/out" &&
+if [ "$rc" = 0 ] && grep -qx 'hit=true' "$T/github_output" && grep -qx "manifest-sha256=$pin" "$T/github_output" && diff -r "$T/orig" "$work/out" &&
   [ -x "$work/out/run.sh" ] && [ -z "$(find "$work/out" ! -type f ! -type d)" ] &&
   ! compgen -G "$work/.verified-build-cache.*" >/dev/null; then
   echo "ok    $name restores and verifies"
