@@ -197,13 +197,14 @@ jobs:
           set -u
           rc=0
           out=$(MEMGUARD_METHOD=cgroup MEMGUARD_LIMIT_MB=200 scripts/memguard.sh orphan2 \
-            bash -c '(sleep 2; exec python3 -c "x=bytearray(500<<20); import time; time.sleep(20)") & exit 0' 2>&1) || rc=$?
+            bash -c '(sleep 2; exec python3 -c "x=bytearray(500<<20); open('/tmp/alive3','w'); import time; time.sleep(20)") & exit 0' 2>&1) || rc=$?
           echo "$out"; echo "rc=$rc"
           test "$rc" = 0
           echo "$out" | grep -F '(session, limit 200 MiB)'
-          sleep 3
-          pgrep -af 'bytearray.500<<20'
+          sleep 4
+          test -e /tmp/alive3 && echo "the 500 MiB child ran unmeasured after the guard returned"
       - name: "repro #3: forced cgroup with no user manager"
+        if: always()
         run: |
           set -u
           rc=0
@@ -211,16 +212,18 @@ jobs:
             scripts/memguard.sh nobus bash -c 'echo ran' || rc=$?
           echo "rc=$rc"
       - name: "repro #2: a setsid child is not counted"
+        if: always()
         run: |
           set -u
           rc=0
           out=$(MEMGUARD_METHOD=session MEMGUARD_LIMIT_MB=200 scripts/memguard.sh escape \
-            bash -c 'setsid python3 -c "x=bytearray(400<<20); import time; time.sleep(20)" & sleep 6' 2>&1) || rc=$?
+            bash -c 'setsid python3 -c "x=bytearray(400<<20); open('/tmp/alive2','w'); import time; time.sleep(20)" & sleep 6' 2>&1) || rc=$?
           echo "$out"; echo "rc=$rc"
           test "$rc" = 0
           echo "$out" | grep -F 'peaked at 0 MiB'
-          pgrep -af 'bytearray.400<<20'
+          test -e /tmp/alive2 && echo "the 400 MiB setsid child ran unmeasured"
       - name: "repro #2: session sample time on a loaded runner"
+        if: always()
         run: |
           set -u
           for i in $(seq 600); do sleep 90 >/dev/null 2>&1 & done
