@@ -53,6 +53,19 @@ A rename takes no time and keeps pnpm's hard links into its store. It works only
 
 Moving the folder back to the same path also means nothing in it points at a path that no longer exists. A symlink from the checkout into the cache would leave packages resolving to their real path in the cache, which some tools then refuse to load or watch.
 
+## What we measured
+
+We trialled it on a Next.js app with pnpm and about 1,100 packages in its lockfile, on two self-hosted runners that already kept the pnpm store in their tool cache. A warm `pnpm install --frozen-lockfile` there still took 9 to 11 seconds per job, linking the packages into a fresh `node_modules`. With this action, the restore step took 0 to 1 seconds and the save step 0 to 1 seconds. The first job on each runner after a dependency change installed as before.
+
+Warm job times, two runs before and two after, with the same test counts:
+
+| Job | Before | After |
+|---|---|---|
+| lint | 29 to 33 s | 18 to 19 s |
+| typecheck | 40 to 44 s | 27 to 32 s |
+| unit tests | 74 s | 59 to 65 s |
+| deploy checks | 40 to 41 s | 25 to 28 s |
+
 ## Limits
 
 - Put the save step last. Anything after it runs without `node_modules`.
