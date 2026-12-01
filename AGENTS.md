@@ -60,7 +60,8 @@ Match what you found against these signals. Each row points to the checklist ite
 | A full `tsc` typecheck on every run | `actions/tsc-incremental` | 9 |
 | Self-hosted runners with no alarm when they stop taking jobs | `scripts/stall-check` | 10 |
 | One self-hosted runner, so jobs wait in line | `scripts/runner-host` | 12 |
-| Jobs that share one database, or a `services:` container on a machine without Docker | `scripts/runner-host/pg-throwaway` | 13 |
+| Jobs that share one database, or a `services:` container on a machine without Docker | `scripts/runner-host/pg-throwaway`, or `examples/ci-pg.sh` for jobs that also run on GitHub-hosted runners | 13 |
+| Self-hosted jobs with no quick way back to GitHub-hosted runners | A `CI_RUNNER` repository variable in `runs-on` | 14 |
 
 Start with the step that takes the most time. A change to a step that takes 5% of the run can't save more than 5%.
 

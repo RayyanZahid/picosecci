@@ -297,3 +297,36 @@ jobs:
           rc=0
           env -u CI_PG_PORT scripts/runner-host/pg-throwaway start postgres test || rc=$?
           test "$rc" != 0
+
+  portable-postgres:
+    name: examples/ci-pg.sh on a GitHub-hosted runner
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - name: shellcheck
+        run: shellcheck -S warning examples/ci-pg.sh
+      - name: start answers on the default port and on its socket in RUNNER_TEMP
+        run: |
+          url=$(examples/ci-pg.sh start postgres test)
+          echo "$url"
+          test "$url" = "postgresql://postgres:x@127.0.0.1:5432/test"
+          test "$(psql "$url" -tAc 'select 1')" = 1
+          test "$(psql -h "$RUNNER_TEMP/ci-pg" -p 5432 -U postgres -d test -tAc 'select 1')" = 1
+          test "$(psql "$url" -tAc 'show dynamic_shared_memory_type')" = mmap
+      - name: stop removes it
+        run: |
+          examples/ci-pg.sh stop
+          test ! -e "$RUNNER_TEMP/ci-pg"
+          if psql postgresql://postgres:x@127.0.0.1:5432/test -c 'select 1' 2>/dev/null; then exit 1; fi
+      - name: CI_PG_PORT moves it to the runner's port
+        env:
+          CI_PG_PORT: "55432"
+        run: |
+          url=$(examples/ci-pg.sh start)
+          test "$url" = "postgresql://postgres:x@127.0.0.1:55432/test"
+          test "$(psql "$url" -tAc 'select 1')" = 1
+          examples/ci-pg.sh stop
+          test ! -e "$RUNNER_TEMP/ci-pg"
