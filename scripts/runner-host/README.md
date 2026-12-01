@@ -57,6 +57,14 @@ A firewall rule that rejects the CI user's loopback traffic also rejects the rep
 
 Tests that start their own server on a random loopback port were refused by a fence that allowed only the Postgres ports. The fence now marks the CI user's other loopback packets and lets them through only when the receiving socket belongs to the runner slice, so a test can reach its own server and nothing else on the machine. This needs a kernel with the nftables `socket cgroupv2` match, which Linux 5.13 and later have.
 
+The first version of this installer could not load its fence on a fresh machine. It failed with "cgroupv2 path fails" for two reasons. A dash in a slice name means nesting, so systemd puts `ci-runners.slice` inside `ci.slice`, and the rule has to name `level 2 "ci.slice/ci-runners.slice"`. And systemd creates a slice's cgroup only while a process runs in it, so before any runner starts there is nothing to name. The runners require the fence, so they failed closed and never started.
+
+The installer now runs `ci-runners-anchor.service`, which is one sleeping process in the slice. It makes the cgroup exist before the fence loads. nft resolves the cgroup to its id when the rules load, and the anchor keeps that id valid while runners restart. The fence reloads whenever the anchor restarts. Without an anchor, a fence that loaded fine can fail after a reboot.
+
+Two fences on one machine must use different packet marks. Every nftables table sees every packet, and an accept in one table doesn't stop another table's reject. When a second install reused the first one's mark, each fence rejected the other's marked loopback packets, so both runner groups lost access to their own test servers. The mark is now `FENCE_MARK`, by default derived from the CI user's uid, and the installer refuses a mark another table already uses. Run one install of this script per machine, because its table, slice and unit names are fixed. The mark keeps it apart from other tools' fences.
+
+Ubuntu's `nftables.service` starts with `flush ruleset`, which deletes every table, this fence included. The fence loads after that service and reloads whenever it restarts, and the runners stop while the fence is down.
+
 Our first timing run reused one Postgres across runs. A test that checks a requeued task runs again failed on the second run, because the first run's rows were still there. Give every job its own database.
 
 ## Measure on the target machine first
