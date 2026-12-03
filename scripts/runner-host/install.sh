@@ -6,7 +6,8 @@
 #   RUNNER_URL      required, the org or repo URL, for example https://github.com/my-org
 #   RUNNER_LABELS   required, extra labels, for example my-ci
 #   RUNNERS         number of runners (default 4)
-#   CI_USER         the user the runners run as (default ci-runner); it gets no sudo and no login shell
+#   CI_USER         the group the runners share (default ci-runner). Runner N runs as its own user CI_USER-N,
+#                   whose primary group is CI_USER. None gets sudo or a login shell
 #   ROOT            where runners live (default /srv/ci-runners)
 #   CPU_QUOTA       CPU cap shared by all runners, as systemd CPUQuota (default 1600%, 16 cores)
 #   MEM_MAX         memory cap shared by all runners (default 16G)
@@ -16,6 +17,8 @@
 #   HIDE_PATHS      space-separated paths the runners must not see, for example other services' data
 #   FENCE_MARK      packet mark for the fence (default 0x5c00 plus the CI user's uid modulo 256); each
 #                   fence on one machine needs its own
+#
+#   install.sh --check   change nothing; say whether every runner runs as its own user (no token needed)
 #
 # One install of this script per machine. Its table, files, slice and units have fixed names, so running it
 # again updates that install. It refuses to run when that install belongs to another CI_USER. Another
@@ -29,6 +32,11 @@
 #   ci-runner@N.service        one sandboxed service per runner; systemd restarts it if it stops
 #   $ROOT/home/runner-N        each runner's own HOME, so tools that install into HOME (pnpm/action-setup,
 #                              npm, pip, Playwright) never clear another runner's files mid-job
+#   CI_USER-N                  each runner's own user. Its folder and HOME are mode 0700, its service can write
+#                              only those two (ci-runner@N.service.d/isolate.conf) and sees no other user's
+#                              processes (ProtectProc=invisible). A job on one runner can't read another
+#                              runner's environment, checkout, tools or registration key. The installer
+#                              refuses to run a runner as the shared CI_USER.
 set -euo pipefail
 : "${RUNNER_URL:?set RUNNER_URL}" "${RUNNER_LABELS:?set RUNNER_LABELS}"
 RUNNERS=${RUNNERS:-4}
@@ -46,6 +54,25 @@ FENCE_MARK=${FENCE_MARK:-}
 VER=2.338.2
 SHA=baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40
 HERE=$(cd "$(dirname "$0")" && pwd)
+
+# ---- the isolation check: every runner its own user, HOME and 0700 folder
+check() {
+  local bad=0 i u line
+  for i in $(seq 1 "$RUNNERS"); do
+    u=$(systemctl show -p User --value "ci-runner@$i.service")
+    line="runner $i: user $u"
+    [ "$u" = "$CI_USER-$i" ] || { line="$line (want $CI_USER-$i)"; bad=1; }
+    [ "$(systemctl show -p ProtectProc --value "ci-runner@$i.service")" = invisible ] || { line="$line, ProtectProc not invisible"; bad=1; }
+    [ "$(stat -c '%U %a' "$ROOT/runner-$i" 2>/dev/null)" = "$CI_USER-$i 700" ] || { line="$line, folder not $CI_USER-$i 0700"; bad=1; }
+    [ "$(stat -c '%U %a' "$ROOT/home/runner-$i" 2>/dev/null)" = "$CI_USER-$i 700" ] || { line="$line, HOME not $CI_USER-$i 0700"; bad=1; }
+    echo "$line"
+  done
+  grep -q "meta skgid != \"$CI_USER\" accept" /etc/ci-runners.nft || { echo "the fence doesn't match the group $CI_USER"; bad=1; }
+  [ "$bad" = 0 ] && echo "every runner is isolated"
+  return "$bad"
+}
+if [ "${1:-}" = --check ]; then check; exit $?; fi
+
 read -r TOKEN
 [ -n "$TOKEN" ] || { echo "no registration token on stdin" >&2; exit 1; }
 
@@ -55,6 +82,14 @@ if [ -f /etc/systemd/system/ci-runner@.service ] && ! grep -qx "User=$CI_USER" /
   echo "this machine already has an install for another CI user; one install per machine" >&2; exit 1
 fi
 id "$CI_USER" >/dev/null 2>&1 || useradd --system --home-dir "$ROOT/home" --shell /usr/sbin/nologin --user-group "$CI_USER"
+# One user per runner, all in the group CI_USER. The fence and the slice anchor work on that group.
+for i in $(seq 1 "$RUNNERS"); do
+  id "$CI_USER-$i" >/dev/null 2>&1 || \
+    useradd --system --gid "$CI_USER" --home-dir "$ROOT/home/runner-$i" --no-create-home --shell /usr/sbin/nologin "$CI_USER-$i"
+  if [ "$(id -u "$CI_USER-$i")" = "$(id -u "$CI_USER")" ] || [ "$(id -gn "$CI_USER-$i")" != "$CI_USER" ]; then
+    echo "$CI_USER-$i must be its own user with the primary group $CI_USER; refusing" >&2; exit 1
+  fi
+done
 [ -n "$FENCE_MARK" ] || FENCE_MARK=$((0x5c00 + $(id -u "$CI_USER") % 256))
 # Accept decimal or hex in any case, and compare in the form nft prints.
 FENCE_MARK=$(printf '0x%x' "$((FENCE_MARK))")
@@ -94,7 +129,8 @@ delete table inet ci_runners
 table inet ci_runners {
   chain out {
     type filter hook output priority 0; policy accept;
-    meta skuid != "$CI_USER" accept
+    # Every runner user has the primary group CI_USER, so the fence matches the group.
+    meta skgid != "$CI_USER" accept
     # Replies on connections already allowed, including the job's Postgres answering its own client.
     # Without this line the reject rules below drop those replies and the job hangs.
     ct state established,related accept
@@ -210,7 +246,24 @@ InaccessiblePaths=-/etc/sudoers.d$hide
 [Install]
 WantedBy=multi-user.target
 EOF
+# Each runner's own user, and nothing it can write or see beyond its folder and HOME.
+for i in $(seq 1 "$RUNNERS"); do
+  mkdir -p "/etc/systemd/system/ci-runner@$i.service.d"
+  cat > "/etc/systemd/system/ci-runner@$i.service.d/isolate.conf" <<EOF
+[Service]
+User=$CI_USER-%i
+Group=$CI_USER
+ReadWritePaths=
+ReadWritePaths=$ROOT/runner-%i $ROOT/home/runner-%i
+ProtectProc=invisible
+EOF
+done
 systemctl daemon-reload
+for i in $(seq 1 "$RUNNERS"); do
+  if [ "$(systemctl show -p User --value "ci-runner@$i.service")" != "$CI_USER-$i" ]; then
+    echo "runner $i would run as the shared user $CI_USER; refusing" >&2; exit 1
+  fi
+done
 systemctl enable --now ci-runners-anchor.service
 systemctl enable --now ci-runners-nft.service
 systemctl restart ci-runners-nft.service
@@ -218,27 +271,35 @@ systemctl restart ci-runners-nft.service
 for i in $(seq 1 "$RUNNERS"); do
   d=$ROOT/runner-$i
   h=$ROOT/home/runner-$i
-  install -d -o "$CI_USER" -g "$CI_USER" -m 750 "$h"
+  u=$CI_USER-$i
+  install -d -o "$u" -g "$CI_USER" -m 700 "$h"
   # Runner 2.33x and later renames .runner to .runner_migrated after its first start. Checking .runner
   # alone made a rerun of this script try to register again, and config.sh refused: "already configured".
   if [ ! -f "$d/.runner" ] && [ ! -f "$d/.runner_migrated" ]; then
-    install -d -o "$CI_USER" -g "$CI_USER" -m 750 "$d"
-    sudo -u "$CI_USER" tar -xzf "$pkg" -C "$d"
+    install -d -o "$u" -g "$CI_USER" -m 700 "$d"
+    runuser -u "$u" -- tar -xzf "$pkg" -C "$d"
     # The token goes in through the environment. On the command line (--token) any local user could read
     # it from /proc for as long as config.sh runs; a process environment is readable only by its owner and root.
-    (cd "$d" && ACTIONS_RUNNER_INPUT_TOKEN="$TOKEN" runuser -u "$CI_USER" -w ACTIONS_RUNNER_INPUT_TOKEN -- \
+    (cd "$d" && ACTIONS_RUNNER_INPUT_TOKEN="$TOKEN" runuser -u "$u" -w ACTIONS_RUNNER_INPUT_TOKEN -- \
        env HOME="$h" ./config.sh --unattended --url "$RUNNER_URL" \
        --name "$(hostname -s)-$i" --labels "$RUNNER_LABELS" --work _work --replace >/dev/null)
+  elif [ "$(stat -c %U "$d")" != "$u" ]; then
+    # A runner from an older install belongs to the shared user. Move it to its own user while it is
+    # stopped. Its registration files change owner and are not read.
+    systemctl stop "ci-runner@$i.service"
+    chown -R "$u:$CI_USER" "$d" "$h"
   fi
+  chmod 700 "$d" "$h"
   # config.sh writes .env and .path from the environment it ran in. Jobs take their PATH from .path,
   # so write both here, after config.sh.
   printf 'CI_RUNNER_N=%s\nCI_PG_PORT=%s\nACTIONS_RUNNER_HOOK_JOB_STARTED=%s\nACTIONS_RUNNER_HOOK_JOB_COMPLETED=%s\nRUNNER_TOOL_CACHE=%s\nLANG=C.UTF-8\n' \
     "$i" "$((PG_PORT_BASE + i))" "$ROOT/bin/job-hook.sh" "$ROOT/bin/job-hook.sh" "$d/_work/_tool" > "$d/.env"
   printf '%s\n' "$h/.cargo/bin:$ROOT/bin:/usr/local/bin:/usr/bin:/bin" > "$d/.path"
-  chown "$CI_USER:$CI_USER" "$d/.env" "$d/.path"
+  chown "$u:$CI_USER" "$d/.env" "$d/.path"
   systemctl enable "ci-runner@$i.service" >/dev/null
   systemctl restart "ci-runner@$i.service"
 done
 unset TOKEN
 sleep 5
 for i in $(seq 1 "$RUNNERS"); do printf 'runner %s: %s\n' "$i" "$(systemctl is-active "ci-runner@$i")"; done
+check || { echo "isolation check failed" >&2; exit 1; }
