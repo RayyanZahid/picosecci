@@ -16,6 +16,14 @@ sudo RUNNER_URL=https://github.com/my-org RUNNER_LABELS=my-ci RUNNERS=4 \
 
 The header of `install.sh` lists every setting. Put the data of other services on the machine in `HIDE_PATHS`, so a job can't read it even when the files would allow it. Check the runners afterwards with `systemctl status 'ci-runner@*'` and on the runners page in GitHub.
 
+## Each runner has its own user
+
+Runner N runs as its own user, `ci-runner-N` (with the default `CI_USER`), whose primary group is `ci-runner`. Its folder and HOME are mode 0700, its service can write only those two, and `ProtectProc=invisible` hides every other user's processes from it. With one shared user, a job on one runner could read the environment of a job on another (`/proc/<pid>/environ`, which holds the step's secrets), its checkout and the job token in `.git/config`, and the runner's private registration key. The egress fence matches the group, so every runner user stays fenced.
+
+`install.sh` writes this as a drop-in, `ci-runner@N.service.d/isolate.conf`, and refuses to start a runner that would run as the shared user. Running it again over an older install moves each runner to its own user while that runner is stopped. `install.sh --check` changes nothing and says whether every runner is isolated.
+
+Each runner keeps its own caches in its own HOME, so the first jobs on a new runner are slower until they fill.
+
 ## Use it in a workflow
 
 Pick the runners by label, start a database if the job needs one, and keep build output in the runner's tool cache:
@@ -130,10 +138,10 @@ The Chrome package adds its own apt source for updates. Remove it if the machine
 
 ### Testing by hand as the CI user
 
-A shell from `sudo -u ci-runner` runs outside the runner slice. The fence lets the CI user's loopback traffic reach only sockets inside the slice, so a test that starts its own server fails in that shell and passes in a real job. Run hand tests inside the slice:
+A shell from `sudo -u ci-runner-1` runs outside the runner slice. The fence lets the CI user's loopback traffic reach only sockets inside the slice, so a test that starts its own server fails in that shell and passes in a real job. Run hand tests inside the slice:
 
 ```bash
-sudo systemd-run --wait --pipe --uid=ci-runner --slice=ci-runners.slice \
+sudo systemd-run --wait --pipe --uid=ci-runner-1 --gid=ci-runner --slice=ci-runners.slice \
   --setenv=HOME=/srv/ci-runners/home/runner-1 --working-directory=/srv/ci-runners/home/runner-1 \
   bash -c 'cd my-project && cargo test'
 ```
