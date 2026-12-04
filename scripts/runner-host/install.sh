@@ -215,6 +215,9 @@ WorkingDirectory=$ROOT/runner-%i
 # Each runner has its own HOME. With one shared HOME, a tool that clears a folder there at the start of a
 # job (pnpm/action-setup clears ~/setup-pnpm) deleted the folder another runner's job was using.
 Environment=HOME=$ROOT/home/runner-%i
+# The runner reads .path only when bin/runsvc.sh starts it. This unit starts run.sh, so without this line
+# jobs get systemd's default PATH and can't find pg-throwaway or cargo (found on swarm-fsn1, 2026-12-04).
+Environment=PATH=$ROOT/home/runner-%i/.cargo/bin:$ROOT/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=$ROOT/runner-%i/run.sh
 Restart=always
 RestartSec=5
@@ -290,8 +293,8 @@ for i in $(seq 1 "$RUNNERS"); do
     chown -R "$u:$CI_USER" "$d" "$h"
   fi
   chmod 700 "$d" "$h"
-  # config.sh writes .env and .path from the environment it ran in. Jobs take their PATH from .path,
-  # so write both here, after config.sh.
+  # config.sh writes .env and .path from the environment it ran in, so write both here, after config.sh.
+  # Jobs get their PATH from the unit's Environment=PATH; .path keeps the same value for runsvc.sh.
   printf 'CI_RUNNER_N=%s\nCI_PG_PORT=%s\nACTIONS_RUNNER_HOOK_JOB_STARTED=%s\nACTIONS_RUNNER_HOOK_JOB_COMPLETED=%s\nRUNNER_TOOL_CACHE=%s\nLANG=C.UTF-8\n' \
     "$i" "$((PG_PORT_BASE + i))" "$ROOT/bin/job-hook.sh" "$ROOT/bin/job-hook.sh" "$d/_work/_tool" > "$d/.env"
   printf '%s\n' "$h/.cargo/bin:$ROOT/bin:/usr/local/bin:/usr/bin:/bin" > "$d/.path"
