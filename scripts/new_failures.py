@@ -3,7 +3,8 @@
 
     new_failures.py --baseline released.json --candidate now.json --known known.json --always 'privacy*'
 
-Results are JSON, {"test name": "passed" | "failed" | "timeout" | "skipped"}, or objects with a "result" field as
+Results are JSON, {"test name": "passed" | "failed" | "timeout" | "skipped" |
+"rested"}, or objects with a "result" field as
 remember_passes.py writes them. "remembered" counts as passed. The known file lists old failures:
 
     {"menu.cjs": {"owner": "sam", "until": "2027-01-15", "why": "expects the old wording"}}
@@ -11,7 +12,9 @@ remember_passes.py writes them. "remembered" counts as passed. The known file li
 A candidate is blocked by a failure that the baseline did not have, by an old failure with no owner or
 past its date, by any failure that matches --always, and by a test that ran before and is missing or
 skipped now, unless --removed names it. A test that ran out of time blocks like a failure, with its own
-reason. --warn-untaken only warns about old failures that the known file doesn't list. Exit codes: 0 go, 1 blocked, 2 unreadable input.
+reason. "rested" means a runner left the test out on purpose because it and its files are unchanged since it
+passed. It is accepted only when the baseline passed or rested too, and never for an --always test. This
+script can't check that nothing changed, so the runner has to. --warn-untaken only warns about old failures that the known file doesn't list. Exit codes: 0 go, 1 blocked, 2 unreadable input.
 """
 import argparse
 import datetime
@@ -21,7 +24,7 @@ import sys
 
 PASSED = {"passed", "remembered"}
 RED = {"failed", "timeout"}
-STATES = PASSED | RED | {"skipped"}
+STATES = PASSED | RED | {"skipped", "rested"}
 
 
 def read_results(path):
@@ -71,6 +74,11 @@ def compare(baseline, candidate, known, always, removed, today, warn_untaken=Fal
                 blocked.append((name, "old failure, but " + why))
             else:
                 tolerated.append(name)
+        elif now == "rested":
+            if match(name, always):
+                blocked.append((name, "it must run every time, and it rested"))
+            elif before not in PASSED | {"rested"}:
+                blocked.append((name, "it rested, but the baseline has no pass for it"))
         elif not match(name, removed) and (before not in (None, "skipped") or match(name, always)):
             blocked.append((name, "it did not run"))
     for g in always:
@@ -111,7 +119,8 @@ def main(argv):
         print(f"old {name}: {known[name]['owner']} until {known[name]['until']}")
     for name in fixed:
         print(f"fixed {name}")
-    print(f"new-failures: {len(blocked)} block, {len(untaken)} untaken, {len(tolerated)} old, {len(fixed)} fixed")
+    print(f"new-failures: {len(blocked)} block, {len(untaken)} untaken, {len(tolerated)} old, {len(fixed)} fixed, "
+          f"{sum(v == 'rested' for v in candidate.values())} rested")
     return 1 if blocked else 0
 
 
