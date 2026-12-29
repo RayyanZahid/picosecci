@@ -806,8 +806,8 @@ jobs:
             "--user-data-dir=" + require("fs").mkdtempSync(require("os").tmpdir() + "/chrome-"), "--dump-dom", "file://" + __dirname + "/page.html"]);
           if (!String(out).includes("ready")) process.exit(1);
           JS
-          go() { printf 'node.js\nbrowser.js\n' | python3 -I "$GITHUB_WORKSPACE/scripts/remember-passes/remember_passes.py" \
-            --store "$RUNNER_TEMP/store" --root . --salt "$(node --version)" --tests - --json out.json "$@" -- node '{test}'; cat out.json; }
+          go() { rc=0; printf 'node.js\nbrowser.js\n' | python3 -I "$GITHUB_WORKSPACE/scripts/remember-passes/remember_passes.py" \
+            --store "$RUNNER_TEMP/store" --root . --salt "$(node --version)" --tests - --json out.json "$@" -- node '{test}' || rc=$?; cat out.json; return $rc; }
           sleep 1
           go
           go
