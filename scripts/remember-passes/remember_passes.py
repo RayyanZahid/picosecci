@@ -217,9 +217,9 @@ def digest(path, listed, own=()):
 
 
 class Store:
-    def __init__(self, folder, root, command, salt, env):
+    def __init__(self, folder, root, command, salt, env, ignored):
         self.folder, self.root = folder, root
-        base = [FORMAT, command, salt, {k: os.environ.get(k) for k in sorted(env)}]
+        base = [FORMAT, command, salt, sorted(ignored), {k: os.environ.get(k) for k in sorted(env)}]
         self.base = hashlib.sha256(json.dumps(base, sort_keys=True).encode()).hexdigest()
         self.now = {}  # one digest for each path in this run, since many tests share files
         os.makedirs(folder, exist_ok=True)
@@ -374,7 +374,7 @@ def main(argv):
     folder = os.path.realpath(args.store)
     if folder == args.root or folder.startswith(args.root + os.sep):
         parser.error("keep --store outside --root")
-    store = Store(folder, args.root, shlex.join(args.command), args.salt, args.env)
+    store = Store(folder, args.root, shlex.join(args.command), args.salt, args.env, args.ignore_address)
 
     # Decided before any test runs, so a test that writes into the root can't change another one's answer.
     known = {t: None if any(fnmatch.fnmatch(t, g) for g in args.always)
