@@ -14,7 +14,7 @@ python3 -I scripts/remember-passes/remember_passes.py \
 
 ## Start with report-only
 
-Add `--report-only` first. Every test still runs, and the script says which ones it would have skipped. When a test it would have skipped fails, it prints `WRONG SKIP` with the test's name and exits 1. Turn skipping on after enough report-only runs without one, and keep a full run on a schedule.
+Add `--report-only` first. Every test still runs, and the script says which ones it would have skipped. When a test it would have skipped fails, it prints `WRONG SKIP` with the test's name and exits 1. A test that hits `--timeout` gets the result `timeout`, which also exits 1 but is not called a wrong skip. Turn skipping on after enough report-only runs without one, and keep a full run on a schedule.
 
 ## When does a test run again?
 

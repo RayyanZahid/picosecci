@@ -201,7 +201,7 @@ class Remember(unittest.TestCase):
 
     def test_a_timeout_fails(self):
         self.write("a.sh", "sleep 30")
-        self.assertEqual(self.go("a.sh", extra=("--timeout", "1")), ({"a.sh": "failed"}, 1))
+        self.assertEqual(self.go("a.sh", extra=("--timeout", "1")), ({"a.sh": "timeout"}, 1))
 
 
 if __name__ == "__main__":
