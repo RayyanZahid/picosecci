@@ -70,6 +70,17 @@ class NewFailures(unittest.TestCase):
         self.assertEqual(self.go(red, red, None, "--warn-untaken", "--always", "a"), 1)
         self.assertEqual(self.go(red, red, {"a": {"owner": "sam", "until": "2020-01-01"}}, "--warn-untaken"), 1)
 
+    def test_rested_needs_an_earlier_pass_and_never_covers_always(self):
+        rest = {"a": "rested"}
+        self.assertEqual(self.go({"a": "passed"}, rest), 0)
+        self.assertIn("1 rested", self.out)
+        self.assertEqual(self.go(rest, rest), 0)
+        for before in ({"a": "failed"}, {"a": "timeout"}, {"a": "skipped"}, {"b": "passed"}):
+            self.assertEqual(self.go(before, {**rest, "b": "passed"}, {"a": OWNED}), 1)
+        self.assertEqual(self.go({"a": "passed"}, rest, None, "--always", "a"), 1)
+        self.assertEqual(self.go(rest, {"a": "failed"}, {"a": OWNED}, "--warn-untaken"), 1)
+        self.assertIn("new failure", self.out)
+
     def test_unreadable_input_is_not_a_go(self):
         self.assertEqual(self.go({"a": "passed"}, "{"), 2)
         self.assertEqual(self.go({"a": "passed"}, {}), 2)
