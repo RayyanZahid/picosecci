@@ -780,3 +780,39 @@ jobs:
           rc=0; python3 -I "$t" --min-passed 3 --max-skipped 1 r.xml || rc=$?; test "$rc" = 1
           rc=0; python3 -I "$t" --min-passed 2 --max-skipped 1 r.xml f.xml || rc=$?; test "$rc" = 1
           rc=0; python3 -I "$t" missing.xml || rc=$?; test "$rc" = 2
+
+  remember-passes:
+    name: remember-passes and new_failures.py
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - run: command -v strace || { sudo apt-get update -qq && sudo apt-get install -y -qq strace; }
+      - run: python3 -I scripts/test_new_failures.py
+      - run: python3 -I scripts/remember-passes/test_remember_passes.py
+      - name: node and a real browser
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/r/lib" && cd "$RUNNER_TEMP/r"
+          echo 'module.exports = 2;' >lib/two.js
+          echo 'require("assert")(require("./lib/two") === 2);' >node.js
+          echo '<script src="lib/page.js"></script>' >page.html
+          echo 'document.title = "ok"; document.write("<p>ready</p>");' >lib/page.js
+          cat >browser.js <<'JS'
+          const { execFileSync } = require("child_process");
+          const out = execFileSync("google-chrome", ["--headless", "--no-sandbox", "--disable-gpu", "--disable-background-networking",
+            "--user-data-dir=" + require("fs").mkdtempSync(require("os").tmpdir() + "/chrome-"), "--dump-dom", "file://" + __dirname + "/page.html"]);
+          if (!String(out).includes("ready")) process.exit(1);
+          JS
+          go() { printf 'node.js\nbrowser.js\n' | python3 -I "$GITHUB_WORKSPACE/scripts/remember-passes/remember_passes.py" \
+            --store "$RUNNER_TEMP/store" --root . --salt "$(node --version)" --tests - --json out.json "$@" -- node '{test}'; cat out.json; }
+          sleep 1
+          go
+          go
+          python3 -c 'import json; d = json.load(open("out.json")); assert d["node.js"]["result"] == "remembered", d'
+          echo 'module.exports = 3;' >lib/two.js
+          echo 'document.write("<p>broken</p>");' >lib/page.js
+          if go; then echo "a broken file was not noticed"; exit 1; fi
+          python3 -c 'import json; d = json.load(open("out.json")); assert all(v["result"] == "failed" for v in d.values()), d'

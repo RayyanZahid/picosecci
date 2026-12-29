@@ -35,6 +35,8 @@ The recipes are composite GitHub Actions and plain scripts, with their source in
 | [`actions/memguard`](actions/memguard) | Runs one command, records its peak memory in the job summary, and stops only that command when it passes a limit. |
 | [`actions/tsc-incremental`](actions/tsc-incremental) | Runs `tsc --noEmit --incremental` with its build-info files kept on the runner between runs. |
 | [`actions/runtime`](actions/runtime) | Installs the PicosecCI runtime for a job. Needs an access token. |
+| [`scripts/remember-passes`](scripts/remember-passes) | Skips a test that already passed on exactly the files it reads, with a report-only mode to prove it first. |
+| [`scripts/new_failures.py`](scripts/new_failures.py) | Compares a candidate's test results with the last release and blocks only on what got worse. |
 | [`scripts/stall-check`](scripts/stall-check) | Reads the GitHub API every minute and logs when a job waits on a self-hosted runner that sits idle. |
 | [`scripts/runner-host`](scripts/runner-host) | Installs several runners on one Linux machine as capped, sandboxed systemd services, with a throwaway Postgres for each job. |
 | [`scripts/ab.sh`](scripts/ab.sh) | Runs two versions back to back on one machine and reports the median change, or says the noise is too large to tell. |

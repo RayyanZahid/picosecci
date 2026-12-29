@@ -26,4 +26,12 @@ npx jest --maxWorkers="$(scripts/cpu-quota.sh)"
 scripts/test-counts.py --min-passed 412 --max-skipped 3 reports/*.xml
 ```
 
+`new_failures.py` compares a candidate's test results with the last release and exits 1 only for what got worse. An old failure needs an owner and an end date in the known file. A test named with `--always` must pass, and a test that ran before must run again unless `--removed` names it.
+
+```bash
+scripts/new_failures.py --baseline released.json --candidate now.json --known known.json --always 'privacy*'
+```
+
+`remember-passes/` skips tests that already passed on the files they read. See [its README](remember-passes/README.md).
+
 `stall-check/` watches self-hosted runners for jobs that wait while a runner sits idle. See [its README](stall-check/README.md).
