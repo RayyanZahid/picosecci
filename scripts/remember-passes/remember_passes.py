@@ -12,7 +12,7 @@ unchanged. A failure is never remembered.
 --report-only runs every test and says which ones it would have skipped. It exits 1 when one of those
 failed, so you can prove the recipe on your own suite before you let it skip anything.
 
-Exit codes: 0 all passed or remembered, 1 a test failed (or a would-be skip failed), 2 bad usage.
+Exit codes: 0 all passed or remembered, 1 a test failed or ran out of time (or a would-be skip failed), 2 bad usage.
 """
 import argparse
 import concurrent.futures
@@ -268,7 +268,7 @@ def strace_options():
 
 
 def run(test, args, store):
-    """Runs one test under strace. Returns passed, seconds, output and why no record was kept, if none was."""
+    """Runs one test under strace. Returns passed (None when time ran out), seconds, output and why no record was kept, if none was."""
     command = [a.replace("{test}", test) for a in args.command]
     with tempfile.TemporaryDirectory(prefix="remember-") as tmp:
         prefix, status = os.path.join(tmp, "t"), os.path.join(tmp, "status")
@@ -293,7 +293,7 @@ def run(test, args, store):
             text = out.read().decode("utf-8", "replace")
         seconds = time.monotonic() - start
         if code is None:
-            return False, seconds, text + f"\nstopped after {args.timeout} s", None
+            return None, seconds, text + f"\nstopped after {args.timeout} s", None
         if code:
             return False, seconds, text, None
         trace = Trace(store.root, store.root)
@@ -383,7 +383,7 @@ def main(argv):
     results = {t: {"result": "remembered", "saved": known[t]["seconds"]} for t in tests if t not in todo}
     with concurrent.futures.ThreadPoolExecutor(max(1, args.jobs)) as pool:
         for t, (passed, seconds, text, why) in zip(todo, pool.map(lambda t: run(t, args, store), todo)):
-            results[t] = {"result": "passed" if passed else "failed", "seconds": round(seconds, 2)}
+            results[t] = {"result": "timeout" if passed is None else "passed" if passed else "failed", "seconds": round(seconds, 2)}
             if known[t]:
                 results[t]["would_skip"] = True
             if why:
@@ -393,7 +393,7 @@ def main(argv):
                 print(text[-4000:], flush=True)
 
     count = lambda r: sum(v["result"] == r for v in results.values())
-    line = f"{count('passed')} passed, {count('failed')} failed, {count('remembered')} remembered"
+    line = f"{count('passed')} passed, {count('failed')} failed, {count('timeout')} out of time, {count('remembered')} remembered"
     saved = sum(v.get("saved", 0) for v in results.values())
     if saved:
         line += f", {saved:.0f} s of tests not repeated"
@@ -410,7 +410,7 @@ def main(argv):
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
             f.write(f"Tests: {line}\n")
-    return 1 if count("failed") else 0
+    return 1 if count("failed") or count("timeout") else 0
 
 
 if __name__ == "__main__":

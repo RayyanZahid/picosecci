@@ -55,6 +55,21 @@ class NewFailures(unittest.TestCase):
         self.assertEqual(self.go({"a": "failed"}, {"a": {"result": "remembered"}}), 0)
         self.assertIn("fixed a", self.out)
 
+    def test_running_out_of_time_has_its_own_reason(self):
+        self.assertEqual(self.go({"a": "passed"}, {"a": "timeout"}), 1)
+        self.assertIn("BLOCKED a: it ran out of time", self.out)
+        self.assertEqual(self.go({"a": "timeout"}, {"a": "timeout"}, {"a": OWNED}), 0)
+        self.assertEqual(self.go({"a": "timeout"}, {"a": "failed"}, {"a": OWNED}), 1)
+        self.assertIn("new failure", self.out)
+
+    def test_untaken_old_failures_can_warn(self):
+        red = {"a": "failed", "p": "passed"}
+        self.assertEqual(self.go(red, red, None, "--warn-untaken"), 0)
+        self.assertIn("WARNING a", self.out)
+        self.assertEqual(self.go(red, {"a": "failed", "p": "failed"}, None, "--warn-untaken"), 1)
+        self.assertEqual(self.go(red, red, None, "--warn-untaken", "--always", "a"), 1)
+        self.assertEqual(self.go(red, red, {"a": {"owner": "sam", "until": "2020-01-01"}}, "--warn-untaken"), 1)
+
     def test_unreadable_input_is_not_a_go(self):
         self.assertEqual(self.go({"a": "passed"}, "{"), 2)
         self.assertEqual(self.go({"a": "passed"}, {}), 2)

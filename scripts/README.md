@@ -26,7 +26,7 @@ npx jest --maxWorkers="$(scripts/cpu-quota.sh)"
 scripts/test-counts.py --min-passed 412 --max-skipped 3 reports/*.xml
 ```
 
-`new_failures.py` compares a candidate's test results with the last release and exits 1 only for what got worse. An old failure needs an owner and an end date in the known file. A test named with `--always` must pass, and a test that ran before must run again unless `--removed` names it.
+`new_failures.py` compares a candidate's test results with the last release and exits 1 only for what got worse. An old failure needs an owner and an end date in the known file. A test named with `--always` must pass, and a test that ran before must run again unless `--removed` names it. A result can also be `timeout`, which blocks with its own reason. For the first runs, `--warn-untaken` only warns about old failures that nobody has taken yet.
 
 ```bash
 scripts/new_failures.py --baseline released.json --candidate now.json --known known.json --always 'privacy*'

@@ -3,14 +3,15 @@
 
     new_failures.py --baseline released.json --candidate now.json --known known.json --always 'privacy*'
 
-Results are JSON, {"test name": "passed" | "failed" | "skipped"}, or objects with a "result" field as
+Results are JSON, {"test name": "passed" | "failed" | "timeout" | "skipped"}, or objects with a "result" field as
 remember_passes.py writes them. "remembered" counts as passed. The known file lists old failures:
 
     {"menu.cjs": {"owner": "sam", "until": "2027-01-15", "why": "expects the old wording"}}
 
 A candidate is blocked by a failure that the baseline did not have, by an old failure with no owner or
 past its date, by any failure that matches --always, and by a test that ran before and is missing or
-skipped now, unless --removed names it. Exit codes: 0 go, 1 blocked, 2 unreadable input.
+skipped now, unless --removed names it. A test that ran out of time blocks like a failure, with its own
+reason. --warn-untaken only warns about old failures that the known file doesn't list. Exit codes: 0 go, 1 blocked, 2 unreadable input.
 """
 import argparse
 import datetime
@@ -19,7 +20,8 @@ import json
 import sys
 
 PASSED = {"passed", "remembered"}
-STATES = PASSED | {"failed", "skipped"}
+RED = {"failed", "timeout"}
+STATES = PASSED | RED | {"skipped"}
 
 
 def read_results(path):
@@ -47,19 +49,22 @@ def excuse(entry, today):
     return f"its end date {until} has passed" if today > until else None
 
 
-def compare(baseline, candidate, known, always, removed, today):
+def compare(baseline, candidate, known, always, removed, today, warn_untaken=False):
     match = lambda name, globs: any(fnmatch.fnmatch(name, g) for g in globs)
-    blocked, tolerated, fixed = [], [], []
+    blocked, tolerated, fixed, untaken = [], [], [], []
     for name in sorted(set(baseline) | set(candidate)):
         before, now = baseline.get(name), candidate.get(name)
         if now in PASSED:
-            if before == "failed":
+            if before in RED:
                 fixed.append(name)
-        elif now == "failed":
+        elif now in RED:
+            late = now == "timeout"
             if match(name, always):
-                blocked.append((name, "it must always pass"))
-            elif before != "failed":
-                blocked.append((name, "new failure"))
+                blocked.append((name, "it must always pass" + (", and it ran out of time" if late else "")))
+            elif before not in RED or (before == "timeout" and not late):
+                blocked.append((name, "it ran out of time" if late else "new failure"))
+            elif name not in known and warn_untaken:
+                untaken.append(name)
             elif name not in known:
                 blocked.append((name, "old failure that nobody has taken"))
             elif why := excuse(known[name], today):
@@ -71,7 +76,7 @@ def compare(baseline, candidate, known, always, removed, today):
     for g in always:
         if not any(fnmatch.fnmatch(n, g) for n in candidate):
             blocked.append((g, "no test with this name ran"))
-    return blocked, tolerated, fixed
+    return blocked, tolerated, fixed, untaken
 
 
 def main(argv):
@@ -81,6 +86,8 @@ def main(argv):
     parser.add_argument("--known", help="JSON file of old failures with owner and end date")
     parser.add_argument("--always", action="append", default=[], help="glob of tests that must pass; repeatable")
     parser.add_argument("--removed", action="append", default=[], help="glob of tests taken out on purpose; repeatable")
+    parser.add_argument("--warn-untaken", action="store_true",
+                        help="warn about old failures missing from the known file instead of blocking")
     args = parser.parse_args(argv)
     try:
         baseline, candidate = read_results(args.baseline), read_results(args.candidate)
@@ -94,14 +101,17 @@ def main(argv):
         print(f"new-failures: {e}", file=sys.stderr)
         return 2
     today = datetime.datetime.now(datetime.timezone.utc).date()
-    blocked, tolerated, fixed = compare(baseline, candidate, known, args.always, args.removed, today)
+    blocked, tolerated, fixed, untaken = compare(
+        baseline, candidate, known, args.always, args.removed, today, args.warn_untaken)
     for name, why in blocked:
         print(f"BLOCKED {name}: {why}")
+    for name in untaken:
+        print(f"WARNING {name}: old failure that nobody has taken")
     for name in tolerated:
         print(f"old {name}: {known[name]['owner']} until {known[name]['until']}")
     for name in fixed:
         print(f"fixed {name}")
-    print(f"new-failures: {len(blocked)} block, {len(tolerated)} old, {len(fixed)} fixed")
+    print(f"new-failures: {len(blocked)} block, {len(untaken)} untaken, {len(tolerated)} old, {len(fixed)} fixed")
     return 1 if blocked else 0
 
 
