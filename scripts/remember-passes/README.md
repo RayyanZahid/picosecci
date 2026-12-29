@@ -22,6 +22,10 @@ It runs when any file it read has other content, when a file it looked for appea
 
 Some passes are not recorded, and the output says why. This happens when the test used the network or looked up a name, changed or removed a file that was there before, or when a file it read changed during the run.
 
+## Browser tests
+
+A browser contacts its maker's servers by itself, so its tests count as using the network. Start Chrome with `--host-resolver-rules="MAP * ~NOTFOUND, EXCLUDE localhost"`, which also proves that the page needs nothing from outside. Chrome still opens a socket to 2001:4860:4860::8888 to see whether IPv6 works, without sending anything, so pass `--ignore-address 2001:4860:4860::8888`. Ignore an address only when its answer can't change a test's result.
+
 ## Limits
 
 - Files outside `--root` are not tracked. Put tool versions, the operating system and anything else the tests use there into `--salt`.

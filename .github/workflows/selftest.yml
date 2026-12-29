@@ -803,15 +803,16 @@ jobs:
           cat >browser.js <<'JS'
           const { execFileSync } = require("child_process");
           const out = execFileSync("google-chrome", ["--headless", "--no-sandbox", "--disable-gpu", "--disable-background-networking",
+            "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost",
             "--user-data-dir=" + require("fs").mkdtempSync(require("os").tmpdir() + "/chrome-"), "--dump-dom", "file://" + __dirname + "/page.html"]);
           if (!String(out).includes("ready")) process.exit(1);
           JS
           go() { rc=0; printf 'node.js\nbrowser.js\n' | python3 -I "$GITHUB_WORKSPACE/scripts/remember-passes/remember_passes.py" \
-            --store "$RUNNER_TEMP/store" --root . --salt "$(node --version)" --tests - --json out.json "$@" -- node '{test}' || rc=$?; cat out.json; return $rc; }
+            --store "$RUNNER_TEMP/store" --root . --salt "$(node --version)" --ignore-address 2001:4860:4860::8888 --tests - --json out.json "$@" -- node '{test}' || rc=$?; cat out.json; return $rc; }
           sleep 1
           go
           go
-          python3 -c 'import json; d = json.load(open("out.json")); assert d["node.js"]["result"] == "remembered", d'
+          python3 -c 'import json; d = json.load(open("out.json")); assert all(v["result"] == "remembered" for v in d.values()), d'
           echo 'module.exports = 3;' >lib/two.js
           echo 'document.write("<p>broken</p>");' >lib/page.js
           if go; then echo "a broken file was not noticed"; exit 1; fi

@@ -163,6 +163,8 @@ class Remember(unittest.TestCase):
         self.write("near.sh", "python3 -I near.py")
         self.go("far.sh", "near.sh")
         self.assertIn("network", self.last["far.sh"].get("not_remembered", ""))
+        self.go("far.sh", extra=("--ignore-address", "192.0.2.*"))
+        self.assertNotIn("not_remembered", self.last["far.sh"])
         self.write("dns.py", "import socket\ns=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)\ns.connect(('127.0.0.53',53))\n")
         self.write("dns.sh", "python3 -I dns.py")
         self.go("dns.sh")

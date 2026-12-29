@@ -306,6 +306,7 @@ def run(test, args, store):
         return True, seconds, text, "the trace was empty"
     if trace.unsure:
         return True, seconds, text, trace.unsure
+    trace.outside = {a for a in trace.outside if not any(fnmatch.fnmatch(a, g) for g in args.ignore_address)}
     if trace.outside:
         return True, seconds, text, "it used the network: " + ", ".join(sorted(trace.outside)[:3])
     files = []
@@ -348,6 +349,8 @@ def main(argv):
     parser.add_argument("--salt", required=True, help="text for what is outside the root: tool versions, OS, dependencies")
     parser.add_argument("--env", action="append", default=[], help="name of a variable the tests depend on; repeatable")
     parser.add_argument("--always", action="append", default=[], help="glob of tests that always run; repeatable")
+    parser.add_argument("--ignore-address", action="append", default=[],
+                        help="glob of addresses whose use doesn't matter, such as a browser's own probe; repeatable")
     parser.add_argument("--max-age-hours", type=float, default=24, help="an older pass doesn't count (default 24)")
     parser.add_argument("--timeout", type=float, default=300, help="seconds for each test (default 300)")
     parser.add_argument("--jobs", type=int, default=1)
