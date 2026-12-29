@@ -26,7 +26,7 @@ Follow these on every change, whatever the repository.
 
 1. Measure before and after. Use `scripts/ab.sh`, or two CI runs on the same runner, and keep a change only when it is at least 10% faster and the same tests pass with the same counts.
 2. Make one change per commit, so each can be measured and reverted on its own.
-3. Never lower a test's coverage to gain speed. Skipping, deleting or loosening tests is out of scope.
+3. Never lower a test's coverage to gain speed. Skipping, deleting or loosening tests is out of scope. The one exception is `scripts/remember-passes`, after its report-only runs named no wrong skip and the person agreed.
 4. Pin every action to a full commit sha with the version in a comment.
 5. Keep secrets in repository secrets. Never write a key, token or deploy key into a file, a log or a commit message.
 6. Don't run a public repository's workflows on self-hosted runners, and don't expose secrets to workflows that run for fork pull requests.
@@ -61,6 +61,8 @@ Match what you found against these signals. Each row points to the checklist ite
 | Self-hosted runners with no alarm when they stop taking jobs | `scripts/stall-check` | 10 |
 | One self-hosted runner, so jobs wait in line | `scripts/runner-host` | 12 |
 | Jobs that share one database, or a `services:` container on a machine without Docker | `scripts/runner-host/pg-throwaway`, or `examples/ci-pg.sh` for jobs that also run on GitHub-hosted runners | 13 |
+| Many tests whose files a typical change doesn't touch | `scripts/remember-passes`, in report-only mode first | 15 |
+| A suite with old failures that someone sorts by hand before a release | `scripts/new_failures.py` | 16 |
 | Self-hosted jobs with no quick way back to GitHub-hosted runners | A `CI_RUNNER` repository variable in `runs-on` | 14 |
 
 Start with the step that takes the most time. A change to a step that takes 5% of the run can't save more than 5%.

@@ -17,6 +17,8 @@ Each recipe has its source here and runs on any Linux runner.
 - [ ] Shared workers with fresh modules and mocks for each file, in `examples/vitest-fresh-modules/`. A setup file that does vitest's per-file resets itself under `isolate: false`, with the measured result and the cases where this is unsafe.
 - [ ] Stall check for self-hosted runners, in `scripts/stall-check/`. A read-only script for a one-minute timer. It logs when a job has waited five minutes while a matching runner is online and idle, when every matching runner is offline, and when no runner carries the label.
 - [ ] A/B measurement, in `scripts/ab.sh`. Runs two versions back to back on one machine for several rounds, reports medians and the change, and refuses to claim a result when the spread between rounds is larger than the difference.
+- [ ] Remembered passes, in `scripts/remember-passes/`. Runs each test under `strace`, records the files it reads, and skips it while none of them has changed. A report-only mode runs everything and names any wrong skip.
+- [ ] New failures only, in `scripts/new_failures.py`. Blocks a release on failures the last release did not have. Old failures need an owner and an end date, tests named with `--always` always block, and a test that didn't run blocks too.
 - [ ] Self-test, in `.github/workflows/selftest.yml`. Runs every open recipe against small fixtures on GitHub-hosted runners.
 - [ ] Charts from data, in `charts/build.mjs`. Rebuilds the README charts, light and dark, from `charts/data.json`.
 

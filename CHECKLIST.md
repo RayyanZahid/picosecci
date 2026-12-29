@@ -92,6 +92,18 @@ The switch only works when every step runs on both kinds of runner. Start Postgr
 
 Recipe: the workflow section of `scripts/runner-host/README.md`.
 
+## 15. Don't repeat a test whose files haven't changed
+
+Most changes touch a few files, and most tests never read them. Record the files each test reads, and skip the test while they are the same as at its last pass. Run it in report-only mode first, where every test still runs and a wrong skip is named, and keep a full run on a schedule. We haven't measured the saving on a real suite yet.
+
+Recipe: `scripts/remember-passes/`.
+
+## 16. Block a release on new failures only
+
+When a suite has old failures, people sort them by hand before every release, and a new one is easy to miss. Compare each candidate with the last release. Give every old failure an owner and an end date, so the list shrinks, and name the tests that must always pass, such as those about privacy or payments.
+
+Recipe: `scripts/new_failures.py`.
+
 ## What didn't pay off
 
 We tried these and dropped them, so you can skip them or measure them on your own pipeline first.
